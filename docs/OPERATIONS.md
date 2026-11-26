@@ -20,7 +20,8 @@ The run context writes artifacts to `--out-dir` and stores metadata in `run_meta
 
 ## Run in production
 
-- Ensure `OPENROUTER_API_KEY` is set for OpenRouter or set `AUTOGENBOOK_LLM_BASE_URL` for local endpoints. (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- Set `AUTOGENBOOK_PROVIDER` and the matching key (`REQUESTY_API_KEY`, `CERIT_API_KEY` or `OPENROUTER_API_KEY`) in the process environment or in `~/.config/autogenbook/env`; for local endpoints use `AUTOGENBOOK_PROVIDER=custom` with `AUTOGENBOOK_LLM_BASE_URL`. (`autogenbook/providers.py:resolve_provider`, `autogenbook/providers.py:load_env_files`)
+- Verify connectivity with `python scripts/check_provider.py` before scheduling long runs. (`scripts/check_provider.py`)
 - Install LuaLaTeX if you need PDF output. (`book_builder.py:compile_pdf`)
 - Use `--audit-mode strict` for CI-style gating when audits are enabled. (`autogenbook/audit/latex_auditor.py:audit_latex`, `autogenbook/pipelines/paper_pipeline.py:run_paper`)
 
@@ -43,7 +44,7 @@ Runs are single-process and synchronous; scale by running multiple independent C
 
 ## Security hardening checklist
 
-- Keep API keys in environment variables, not in files. (`openrouter_llm.py:OpenRouterLLM.__init__`, `mcp_gateway.py:MCPGatewayClient.__init__`)
+- Keep API keys in environment variables or a git-ignored `.env` / `~/.config/autogenbook/env`; never commit a filled-in copy. (`autogenbook/providers.py:load_env_files`, `.gitignore`)
 - Disable MCP gateway when not needed: `MCP_GATEWAY_ENABLE=0`. (`mcp_gateway.py:MCPGatewayClient.__init__`)
 - Use local KB sources you trust; retrieval sanitizes some prompt-injection patterns but does not guarantee safety. (`autogenbook/retrieval/sanitize.py:sanitize_context_text`)
 - Scientist mode patching enforces strict diff safety checks. (`autogenbook/runner/patch_apply.py:apply_unified_diff`)

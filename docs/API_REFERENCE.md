@@ -20,7 +20,10 @@ All flags below are defined in `main.py:parse_args` unless noted otherwise. (`ma
 | `--use-json` | Book, Paper, Presentation | If JSON exists, use it without prompting. | `main.py:parse_args`, `autogenbook/pipelines/book_pipeline.py:run_book`, `autogenbook/pipelines/paper_pipeline.py:run_paper`, `autogenbook/pipelines/presentation_pipeline.py:run_presentation` |
 | `--use-txt` | Book, Paper, Presentation | If JSON exists, regenerate from TXT without prompting. | `main.py:parse_args`, `autogenbook/pipelines/book_pipeline.py:run_book`, `autogenbook/pipelines/paper_pipeline.py:run_paper`, `autogenbook/pipelines/presentation_pipeline.py:run_presentation` |
 | `--out-dir`, `-o` | All | Output directory for artifacts. | `main.py:parse_args`, `autogenbook/state.py:RunContext` |
-| `--llm-base-url` | All | Override OpenAI-compatible base URL for all LLM calls in the run. | `main.py:parse_args`, `openrouter_llm.py:OpenRouterLLM.__init__` |
+| `--provider {requesty,cerit,openrouter,custom}` | All | Select the LLM provider (sets `AUTOGENBOOK_PROVIDER`; default from env or `requesty`). | `main.py:parse_args`, `autogenbook/providers.py:resolve_provider` |
+| `--model` | All | Default model id for the run (sets `AUTOGENBOOK_MODEL`, wins over per-provider defaults). | `main.py:parse_args`, `autogenbook/providers.py:_model_from_env` |
+| `--model-mini` | All | Cheap model id for auxiliary calls (sets `AUTOGENBOOK_MODEL_MINI`). | `main.py:parse_args`, `autogenbook/providers.py:_model_from_env` |
+| `--llm-base-url` | All | Override OpenAI-compatible base URL for all LLM calls in the run (implies `custom` provider when none is set). | `main.py:parse_args`, `autogenbook/providers.py:resolve_provider` |
 | `--resume` | Book, Paper, Presentation, Proposal | Resume from existing outputs in `--out-dir`. | `main.py:parse_args`, `book_builder.py:generate_contents`, `autogenbook/pipelines/paper_pipeline.py:run_paper`, `autogenbook/pipelines/presentation_pipeline.py:run_presentation`, `autogenbook/pipelines/proposal_pipeline.py:run_proposal` |
 | `--export-tex` | Book | Export TeX/PDF from Markdown output (pandoc required). | `main.py:parse_args`, `autogenbook/pipelines/book_pipeline.py:run_book` |
 | `--legacy-tex` | Book | Use legacy LLM LaTeX generation instead of Markdown-first. | `main.py:parse_args`, `autogenbook/pipelines/book_pipeline.py:run_book` |

@@ -44,7 +44,7 @@ This project exists to make long-form generation repeatable and auditable: struc
 ## Requirements
 
 - Python dependencies are declared in `requirements.txt`. (`requirements.txt`)
-- OpenRouter API key is required when using OpenRouter; OpenAI-compatible endpoints can be set via `--llm-base-url` or `AUTOGENBOOK_LLM_BASE_URL`. (`openrouter_llm.py:OpenRouterLLM.__init__`, `main.py:parse_args`)
+- An API key for one OpenAI-compatible LLM provider: Requesty (default, `REQUESTY_API_KEY`), CERIT-SC / e-INFRA (`CERIT_API_KEY`), OpenRouter (`OPENROUTER_API_KEY`), or a local/custom endpoint via `--llm-base-url` / `AUTOGENBOOK_LLM_BASE_URL`. (`autogenbook/providers.py:PROVIDERS`, `main.py:parse_args`)
 - PDF output requires LuaLaTeX (`lualatex`). (`book_builder.py:compile_pdf`)
 - Book/paper Markdown→TeX/PDF conversion uses pandoc. Proposal/reviewer conversions also use pandoc when available. (`book_builder.py:_convert_markdown_to_latex`, `autogenbook/pipelines/proposal_pipeline.py:_convert_with_pandoc`, `autogenbook/pipelines/reviewer_pipeline.py:run_reviewer`)
 - The scientist template uses scikit-learn and matplotlib; fallback PNG is written if matplotlib is unavailable. (`autogenbook/templates/toy_classification/run_experiment.py:_run_sklearn`, `_plot`)
@@ -58,21 +58,46 @@ Source: `requirements.txt`
 
 ## Quickstart
 
-Set the OpenRouter key:
+Pick a provider and set its key. The simplest way is to copy the template and fill it in (`.env` is git-ignored and loaded automatically):
 
 ```bash
-export OPENROUTER_API_KEY="YOUR_KEY"
+cp .env.example .env
+# edit .env: AUTOGENBOOK_PROVIDER=requesty|cerit|openrouter and the matching *_API_KEY
 ```
-Source: `openrouter_llm.py:OpenRouterLLM.__init__`
+Source: `autogenbook/providers.py:load_env_files`, `.env.example`
+
+Or export the key directly (process environment wins over `.env`):
+
+```bash
+export AUTOGENBOOK_PROVIDER=requesty
+export REQUESTY_API_KEY="YOUR_KEY"
+# or: AUTOGENBOOK_PROVIDER=cerit + CERIT_API_KEY, AUTOGENBOOK_PROVIDER=openrouter + OPENROUTER_API_KEY
+```
+Source: `autogenbook/providers.py:resolve_provider`
+
+Check the connection (lists models, one-token chat, never prints the key):
+
+```bash
+python scripts/check_provider.py            # active provider
+python scripts/check_provider.py cerit      # a specific one
+```
+Source: `scripts/check_provider.py`
 
 Use a local OpenAI-compatible server (e.g., LM Studio):
 
 ```bash
-export AUTOGENBOOK_LLM_BASE_URL="http://localhost:1234/v1"
+export AUTOGENBOOK_LLM_BASE_URL="http://localhost:1234/v1"   # implies --provider custom
 # Optional if your server requires a key:
 export AUTOGENBOOK_LLM_API_KEY="local-key"
 ```
-Source: `openrouter_llm.py:OpenRouterLLM.__init__`
+Source: `autogenbook/providers.py:provider_name`, `autogenbook/providers.py:resolve_provider`
+
+Switch provider or model per run with flags:
+
+```bash
+python main.py --provider cerit --model agentic --mode book --input input/book/book_input.txt --out-dir output/book/out_book
+```
+Source: `main.py:parse_args`, `main.py:main`
 
 Book mode (sample input; Markdown-first):
 
@@ -109,7 +134,9 @@ All flags are defined in `main.py:parse_args`. (`main.py:parse_args`)
 
 - `--mode {book,paper,presentation,scientist,proposal,reviewer}`: Select pipeline. (`main.py:parse_args`, `autogenbook/orchestrator.py:run`)
 - `--out-dir`, `-o`: Output directory. (`main.py:parse_args`, `autogenbook/state.py:RunContext`)
-- `--llm-base-url`: Override OpenAI-compatible base URL for all LLM calls in the run. (`main.py:parse_args`, `openrouter_llm.py:OpenRouterLLM.__init__`)
+- `--provider {requesty,cerit,openrouter,custom}`: LLM provider (default `$AUTOGENBOOK_PROVIDER` or `requesty`). (`main.py:parse_args`, `autogenbook/providers.py:resolve_provider`)
+- `--model`, `--model-mini`: Default and cheap model ids for the run; override per-provider defaults from `.env`. (`main.py:parse_args`, `autogenbook/providers.py:_model_from_env`)
+- `--llm-base-url`: Override OpenAI-compatible base URL for all LLM calls in the run (implies `custom` provider when none is set). (`main.py:parse_args`, `autogenbook/providers.py:resolve_provider`)
 
 ### Inputs and structure
 
@@ -412,29 +439,48 @@ Source: `main.py:parse_args`, `autogenbook/pipelines/reviewer_pipeline.py:run_re
 | Flag | Default | Notes |
 | --- | --- | --- |
 | `--fail-fast-schema` | false | Fail immediately on schema validation errors (also sets `AUTOGENBOOK_FAIL_FAST_SCHEMA=1`). (`main.py:main`, `autogenbook/agents/base.py:BaseAgent._validate_with_repair`) |
-| `--llm-base-url` | OpenRouter base URL | Override OpenAI-compatible LLM endpoint for the run (LM Studio, local gateway, etc.). (`main.py:parse_args`, `openrouter_llm.py:OpenRouterLLM.__init__`) |
+| `--provider` | `requesty` | Select LLM provider: `requesty`, `cerit`, `openrouter`, `custom`. (`main.py:parse_args`, `autogenbook/providers.py:PROVIDERS`) |
+| `--model` / `--model-mini` | provider default | Model ids for the run; see `docs/CONFIGURATION.md` for the resolution chain. (`main.py:parse_args`, `autogenbook/providers.py:_model_from_env`) |
+| `--llm-base-url` | provider base URL | Override OpenAI-compatible LLM endpoint for the run (LM Studio, local gateway, etc.). (`main.py:parse_args`, `autogenbook/providers.py:resolve_provider`) |
 
 ## Environment variables (complete)
 
-### OpenRouter
+Variables may come from the process environment or from a `.env` file (`$AUTOGENBOOK_ENV_FILE`, `./.env`, `<repo>/.env`, `~/.config/autogenbook/env`; process environment always wins). (`autogenbook/providers.py:load_env_files`)
+
+### LLM provider and models
 
 | Variable | Required | Behavior | Source |
 | --- | --- | --- | --- |
-| `OPENROUTER_API_KEY` | Yes (OpenRouter) | Required for OpenRouter; optional for local endpoints. | `openrouter_llm.py:OpenRouterLLM.__init__` |
-| `OPENROUTER_HTTP_REFERER` | No | Optional header. | `openrouter_llm.py:OpenRouterLLM.__init__` |
-| `OPENROUTER_X_TITLE` | No | Optional header. | `openrouter_llm.py:OpenRouterLLM.__init__` |
-| `OPENROUTER_INPUT_COST_PER_M` | No | Cost estimation input rate. | `openrouter_llm.py:OpenRouterLLM.__init__`, `main.py` |
-| `OPENROUTER_OUTPUT_COST_PER_M` | No | Cost estimation output rate. | `openrouter_llm.py:OpenRouterLLM.__init__`, `main.py` |
-| `OPENROUTER_MAX_RETRIES` | No | Retry count for transient errors (default 3). | `openrouter_llm.py:_chat_once` |
-| `OPENAI_API_KEY` | No | Optional fallback API key for OpenAI-compatible servers. | `openrouter_llm.py:OpenRouterLLM.__init__` |
+| `AUTOGENBOOK_PROVIDER` | No | `requesty` (default) \| `cerit` \| `openrouter` \| `custom`. | `autogenbook/providers.py:provider_name` |
+| `REQUESTY_API_KEY` | Yes (requesty) | Requesty key. | `autogenbook/providers.py:PROVIDERS` |
+| `CERIT_API_KEY` | Yes (cerit) | CERIT-SC / e-INFRA gateway key. | `autogenbook/providers.py:PROVIDERS` |
+| `OPENROUTER_API_KEY` | Yes (openrouter) | OpenRouter key; `OPENAI_API_KEY` accepted as legacy fallback. | `autogenbook/providers.py:resolve_provider` |
+| `AUTOGENBOOK_LLM_API_KEY` | No | Explicit key overriding the provider-specific one; optional for `custom`. | `autogenbook/providers.py:resolve_provider` |
+| `AUTOGENBOOK_LLM_BASE_URL` | No | Explicit base URL; implies `custom` when no provider is set. | `autogenbook/providers.py:resolve_provider` |
+| `AUTOGENBOOK_MODEL` / `AUTOGENBOOK_MODEL_MINI` | No | Global model overrides (set by `--model` / `--model-mini`). | `autogenbook/providers.py:_model_from_env` |
+| `AUTOGENBOOK_MODEL_<PROVIDER>` / `AUTOGENBOOK_MODEL_MINI_<PROVIDER>` | No | Per-provider defaults, e.g. `AUTOGENBOOK_MODEL_CERIT=agentic`. | `autogenbook/providers.py:_model_from_env` |
+| `AUTOGENBOOK_MODEL_REDUNDANCY` | No | Model for the book-structure redundancy review (default: provider default). | `autogenbook/pipelines/book_pipeline.py:_redundancy_model` |
+| `AUTOGENBOOK_FORCE_MINI_MODEL` | No | Use the provider's mini model for every call. | `openrouter_llm.py:OpenRouterLLM.__init__` |
+| `AUTOGENBOOK_LLM_STREAM` | No | Force streaming on/off (CERIT streams by default). | `autogenbook/providers.py:resolve_provider` |
+| `AUTOGENBOOK_LLM_TIMEOUT` | No | Per-request timeout in seconds (600 default; 1800 for CERIT). | `autogenbook/providers.py:resolve_provider` |
+| `AUTOGENBOOK_LLM_MAX_RETRIES` | No | Retries for transient errors (default 5, honours `Retry-After`); `OPENROUTER_MAX_RETRIES` is an alias. | `openrouter_llm.py:_chat_once` |
+| `AUTOGENBOOK_ENV_FILE` | No | Extra `.env` file loaded first. | `autogenbook/providers.py:load_env_files` |
+| `AUTOGENBOOK_MEDIA_API_KEY` / `AUTOGENBOOK_MEDIA_BASE_URL` | No | Key / base URL for presentation TTS and image calls (default: active provider). | `autogenbook/presentation_media.py:_media_api_key`, `autogenbook/presentation_media.py:_media_base_url` |
+
+### OpenRouter / Requesty extras
+
+| Variable | Required | Behavior | Source |
+| --- | --- | --- | --- |
+| `OPENROUTER_HTTP_REFERER` | No | Optional `HTTP-Referer` header. | `openrouter_llm.py:OpenRouterLLM.__init__` |
+| `OPENROUTER_X_TITLE` | No | Optional `X-Title` header. | `openrouter_llm.py:OpenRouterLLM.__init__` |
+| `OPENROUTER_INPUT_COST_PER_M` | No | Manual input price (USD / 1M tokens); overrides `/models` lookup. | `openrouter_llm.py:OpenRouterLLM.__init__` |
+| `OPENROUTER_OUTPUT_COST_PER_M` | No | Manual output price (USD / 1M tokens). | `openrouter_llm.py:OpenRouterLLM.__init__` |
+| `OPENROUTER_PRICING_DISABLE` / `OPENROUTER_PRICING_FUZZY` / `OPENROUTER_PRICING_TIMEOUT` | No | Control the `/models` price lookup (used for requesty and openrouter only). | `openrouter_llm.py:OpenRouterLLM.__init__`, `autogenbook/openrouter_pricing.py` |
 
 ### AutoGenBook general
 
 | Variable | Required | Behavior | Source |
 | --- | --- | --- | --- |
-| `AUTOGENBOOK_LLM_BASE_URL` | No | Override OpenAI-compatible base URL for all LLM calls. | `openrouter_llm.py:OpenRouterLLM.__init__` |
-| `AUTOGENBOOK_LLM_API_KEY` | No | Optional API key override for non-OpenRouter endpoints. | `openrouter_llm.py:OpenRouterLLM.__init__` |
-| `AUTOGENBOOK_FORCE_MINI_MODEL` | No | Forces `openai/gpt-5-mini` for all runs. | `openrouter_llm.py:OpenRouterLLM.__init__` |
 | `AUTOGENBOOK_FAIL_FAST_SCHEMA` | No | Fail immediately on schema validation. | `main.py:main`, `autogenbook/agents/base.py:BaseAgent._validate_with_repair` |
 | `AUTOGENBOOK_NONINTERACTIVE` | No | Skip interactive prompts. | `autogenbook/pipelines/book_pipeline.py:_ask_choice`, `autogenbook/pipelines/proposal_pipeline.py:_is_noninteractive` |
 | `AUTOGENBOOK_ASSUME_YES` | No | Auto-accept yes/no prompts (book). | `autogenbook/pipelines/book_pipeline.py:_ask_yes_no` |
@@ -732,7 +778,7 @@ More details: `docs/DEVELOPER_GUIDE.md`. (`docs/DEVELOPER_GUIDE.md`)
 
 ## Security notes
 
-- Secrets are read from environment variables only. (`openrouter_llm.py:OpenRouterLLM.__init__`, `mcp_gateway.py:MCPGatewayClient.__init__`)
+- Secrets are read from environment variables or a git-ignored `.env`; never commit a filled-in copy. (`autogenbook/providers.py:load_env_files`, `mcp_gateway.py:MCPGatewayClient.__init__`, `.gitignore`)
 - Retrieved context is sanitized to reduce prompt-injection patterns. (`autogenbook/retrieval/sanitize.py:sanitize_context_text`)
 - Scientist patching enforces safety rules for diffs and file paths. (`autogenbook/runner/patch_apply.py:_safety_scan_diff`, `autogenbook/runner/patch_apply.py:_sanitize_patch_path`)
 
@@ -745,7 +791,7 @@ See `docs/INDEX.md` for the full documentation index. (`docs/INDEX.md`)
 ## Limitations
 
 - CLI only; no HTTP server is defined in the codebase. (`main.py:parse_args`, `autogenbook/orchestrator.py:run`)
-- LLM calls require credentials for the configured endpoint (OpenRouter requires `OPENROUTER_API_KEY`). (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- LLM calls require an API key for the selected provider (`REQUESTY_API_KEY`, `CERIT_API_KEY` or `OPENROUTER_API_KEY`), unless a keyless `custom` endpoint is used. (`autogenbook/providers.py:resolve_provider`)
 - PDF generation requires LuaLaTeX. (`book_builder.py:compile_pdf`)
 
 ## License / Contributing

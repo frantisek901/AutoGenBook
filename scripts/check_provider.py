@@ -31,7 +31,8 @@ def check(name: str) -> int:
     except RuntimeError as exc:
         print(f"[{name}] SKIP: {exc}")
         return 1
-    print(f"[{name}] base_url={rp.base_url} model={rp.default_model} stream={rp.stream} key_set={bool(rp.api_key)}")
+    key_set = bool(rp.api_key and rp.api_key != "local")
+    print(f"[{name}] base_url={rp.base_url} model={rp.default_model} stream={rp.stream} key_set={key_set}")
 
     from openai import OpenAI
 

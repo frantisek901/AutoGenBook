@@ -7,7 +7,7 @@ Each example includes a scenario, prerequisites, commands, expected behavior, an
 Scenario: Generate a small book from a short TXT spec with default settings.
 
 Prerequisites:
-- `OPENROUTER_API_KEY` set (or set `AUTOGENBOOK_LLM_BASE_URL` for a local endpoint). (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- API key for the selected provider set in `.env` or the environment (`REQUESTY_API_KEY`, `CERIT_API_KEY` or `OPENROUTER_API_KEY`), or `AUTOGENBOOK_LLM_BASE_URL` for a local endpoint. (`autogenbook/providers.py:resolve_provider`)
 
 Command:
 
@@ -22,7 +22,7 @@ Expected output/behavior:
 
 Common failure modes:
 - Missing input file returns exit code 2. (`autogenbook/pipelines/book_pipeline.py:run_book`)
-- Missing `OPENROUTER_API_KEY` raises an error when using OpenRouter. (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- Missing API key for the selected provider exits with code 2 and `Missing API key for provider ...`. (`main.py:main`, `autogenbook/providers.py:resolve_provider`)
 
 ## Example 2: Resume a book run
 
@@ -68,7 +68,7 @@ Common failure modes:
 Scenario: Generate a paper draft with BibTeX references.
 
 Prerequisites:
-- `OPENROUTER_API_KEY` set (or set `AUTOGENBOOK_LLM_BASE_URL` for a local endpoint). (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- API key for the selected provider set in `.env` or the environment (`REQUESTY_API_KEY`, `CERIT_API_KEY` or `OPENROUTER_API_KEY`), or `AUTOGENBOOK_LLM_BASE_URL` for a local endpoint. (`autogenbook/providers.py:resolve_provider`)
 
 Command:
 
@@ -107,7 +107,7 @@ Common failure modes:
 Scenario: Run the built-in toy classification experiment and draft a paper.
 
 Prerequisites:
-- `OPENROUTER_API_KEY` set (or set `AUTOGENBOOK_LLM_BASE_URL` for a local endpoint). (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- API key for the selected provider set in `.env` or the environment (`REQUESTY_API_KEY`, `CERIT_API_KEY` or `OPENROUTER_API_KEY`), or `AUTOGENBOOK_LLM_BASE_URL` for a local endpoint. (`autogenbook/providers.py:resolve_provider`)
 
 Command:
 
@@ -121,14 +121,14 @@ Expected output/behavior:
 - `review.json` from the review agent. (`autogenbook/pipelines/scientist_pipeline.py:run_scientist`)
 
 Common failure modes:
-- Missing `OPENROUTER_API_KEY` raises an error when using OpenRouter. (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- Missing API key for the selected provider exits with code 2 and `Missing API key for provider ...`. (`main.py:main`, `autogenbook/providers.py:resolve_provider`)
 
 ## Example 7: Presentation mode (Markdown + Beamer)
 
 Scenario: Generate a slide deck in Markdown and export to Beamer PDF.
 
 Prerequisites:
-- `OPENROUTER_API_KEY` set (or set `AUTOGENBOOK_LLM_BASE_URL` for a local endpoint). (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- API key for the selected provider set in `.env` or the environment (`REQUESTY_API_KEY`, `CERIT_API_KEY` or `OPENROUTER_API_KEY`), or `AUTOGENBOOK_LLM_BASE_URL` for a local endpoint. (`autogenbook/providers.py:resolve_provider`)
 - `pandoc` + `pypandoc` installed for Beamer export.
 
 Command:

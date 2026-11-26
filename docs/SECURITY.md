@@ -2,7 +2,8 @@
 
 ## Secrets and credentials
 
-- LLM API keys are read from environment variables (e.g., `OPENROUTER_API_KEY`, `AUTOGENBOOK_LLM_API_KEY`, `OPENAI_API_KEY`) and never from files. (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- LLM API keys are read from environment variables (`REQUESTY_API_KEY`, `CERIT_API_KEY`, `OPENROUTER_API_KEY`, `AUTOGENBOOK_LLM_API_KEY`). A git-ignored `.env` (or `~/.config/autogenbook/env`) is loaded at startup, but process environment always wins and keys are never written back to disk. (`autogenbook/providers.py:resolve_provider`, `autogenbook/providers.py:load_env_files`, `.gitignore`)
+- `run_meta.json` records only `api_key_set: true/false`, never the key. (`autogenbook/providers.py:describe_provider`)
 - MCP gateway credentials are read from environment variables. (`mcp_gateway.py:MCPGatewayClient.__init__`)
 - Tavily API key is read from `TAVILY_API_KEY`. (`autogenbook/retrieval/tavily.py:search_web`)
 
@@ -22,5 +23,5 @@
 
 ## Network surface
 
-- LLM requests go to the configured base URL (default OpenRouter; override via `AUTOGENBOOK_LLM_BASE_URL`). (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- LLM requests go to the base URL of the selected provider (Requesty by default; CERIT, OpenRouter, or a custom `AUTOGENBOOK_LLM_BASE_URL`). (`autogenbook/providers.py:PROVIDERS`)
 - Optional web retrieval calls MCP gateway tools or Tavily search. (`autogenbook/retrieval/mcp_papers.py:MCPPaperRetriever`, `autogenbook/retrieval/tavily.py:search_web`, `mcp_gateway.py:MCPGatewayClient`)

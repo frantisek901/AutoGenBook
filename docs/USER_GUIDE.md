@@ -36,6 +36,25 @@ LaTeX citations are extracted and normalized; BibTeX entries are generated from 
 
 LaTeX audits check for unknown citations, missing figures, and numeric claims without evidence, producing `audit_report.json`. (`autogenbook/audit/latex_auditor.py:audit_latex`, `autogenbook/audit/report.py:AuditReport`)
 
+## Setup: choose an LLM provider
+
+AutoGenBook talks to any OpenAI-compatible endpoint. Pick a provider, put its key in `.env` (copy `.env.example`), and run. (`autogenbook/providers.py:resolve_provider`, `.env.example`)
+
+| Provider | `--provider` | Key variable | Default model |
+| --- | --- | --- | --- |
+| Requesty (default) | `requesty` | `REQUESTY_API_KEY` | `openai/gpt-5-mini` |
+| CERIT-SC / e-INFRA | `cerit` | `CERIT_API_KEY` | `agentic` (mini: `mini`) |
+| OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | `openai/gpt-5-mini` |
+| Local / other | `custom` | `AUTOGENBOOK_LLM_API_KEY` (optional) | `local` |
+
+Source: `autogenbook/providers.py:PROVIDERS`.
+
+Override the model per run with `--model` (and `--model-mini` for cheap auxiliary calls), or per provider in `.env` with `AUTOGENBOOK_MODEL_<PROVIDER>`. The chosen provider, base URL and models are printed as `[LLM] provider=...` at startup and stored in `run_meta.json`. (`main.py:main`, `autogenbook/providers.py:_model_from_env`, `autogenbook/llm_usage.py:write_run_meta`)
+
+Check connectivity before a long run: `python scripts/check_provider.py` (or `python scripts/check_provider.py requesty cerit`). It lists `/models`, does a one-token chat round-trip and reports cost, without printing the key. (`scripts/check_provider.py`)
+
+CERIT specifics: streaming is on by default (the gateway drops non-streaming requests after 30 minutes), timeout is 30 minutes, and 429 bursts are retried with backoff. No cost is reported because the gateway exposes no prices. (`autogenbook/providers.py:PROVIDERS`, `openrouter_llm.py:_chat_once`)
+
 ## Workflows by mode
 
 ### Book mode
@@ -104,7 +123,7 @@ If `--reviewer-direct-pdf` is set, direct PDF text from KB2 is embedded into the
 
 ### Dev/staging/prod style runs
 
-- Dev: reduce cost by forcing a small model (`AUTOGENBOOK_FORCE_MINI_MODEL=1`). (`openrouter_llm.py:OpenRouterLLM.__init__`)
+- Dev: reduce cost by forcing the provider's mini model (`AUTOGENBOOK_FORCE_MINI_MODEL=1`) or by picking a cheap one with `--model`. (`openrouter_llm.py:OpenRouterLLM.__init__`, `autogenbook/providers.py:_model_from_env`)
 - Staging: enable audits in `warn` mode to surface issues without failing. (`autogenbook/audit/latex_auditor.py:audit_latex`, `autogenbook/pipelines/paper_pipeline.py:run_paper`)
 - Prod: use `--audit-mode strict` so runs fail on audit errors. (`autogenbook/audit/types.py:AuditSeverity`, `autogenbook/pipelines/paper_pipeline.py:run_paper`)
 
@@ -137,7 +156,7 @@ Proposal mode enforces MCP tool availability and will error if MCP tools are una
 ## Not recommended / limitations
 
 - Real-time UI editing or live collaboration: only CLI workflows exist. (`main.py:parse_args`)
-- Running without OpenRouter credentials or with MCP disabled in proposal mode. (`openrouter_llm.py:OpenRouterLLM.__init__`, `autogenbook/pipelines/proposal_pipeline.py:run_proposal`)
+- Running without an API key for the selected provider, or with MCP disabled in proposal mode. (`autogenbook/providers.py:resolve_provider`, `autogenbook/pipelines/proposal_pipeline.py:run_proposal`)
 - Expecting a built-in server or REST API: no server modules are present in the codebase. (`main.py:parse_args`, `autogenbook/orchestrator.py:run`)
 
 ## FAQ
@@ -150,6 +169,9 @@ Proposal mode requires MCP paper tools when `--enable-web-rag` is set and errors
 
 **How do I disable interactive prompts?**
 Set `AUTOGENBOOK_NONINTERACTIVE=1` and optionally `AUTOGENBOOK_ASSUME_YES=1` to skip prompts. (`autogenbook/pipelines/book_pipeline.py:_ask_choice`, `autogenbook/pipelines/book_pipeline.py:_ask_yes_no`)
+
+**How do I switch between Requesty and CERIT?**
+Set `AUTOGENBOOK_PROVIDER=cerit` in `.env` or pass `--provider cerit`; the matching key (`CERIT_API_KEY`) must be set. Per-provider default models live in `AUTOGENBOOK_MODEL_<PROVIDER>`. (`autogenbook/providers.py:provider_name`, `autogenbook/providers.py:_model_from_env`)
 
 **Where can I see what the LLM produced?**
 Agent inputs/outputs are stored in `out_dir/agent_logs` and usage is appended to `llm_usage.jsonl`. (`autogenbook/agents/io_log.py:write_agent_io`, `autogenbook/llm_usage.py:log_usage`)

@@ -94,12 +94,12 @@ Sources: `main.py:main`, `autogenbook/orchestrator.py:run`, `autogenbook/pipelin
 ```mermaid
 graph LR
   Local[Local machine]
-  Local -->|HTTP| OpenRouter[OpenRouter API]
+  Local -->|HTTP| LLM[LLM provider: Requesty / CERIT / OpenRouter / custom]
   Local -->|HTTP (optional)| MCP[MCP Gateway]
   Local -->|HTTP (optional)| Tavily[Tavily Search]
 ```
 
-Sources: `openrouter_llm.py:OpenRouterLLM`, `mcp_gateway.py:MCPGatewayClient`, `autogenbook/retrieval/tavily.py:search_web`
+Sources: `autogenbook/providers.py:PROVIDERS`, `openrouter_llm.py:OpenRouterLLM`, `mcp_gateway.py:MCPGatewayClient`, `autogenbook/retrieval/tavily.py:search_web`
 
 ## Concurrency model
 
