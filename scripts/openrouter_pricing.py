@@ -57,7 +57,7 @@ def main() -> None:
     ap.add_argument(
         "--base-url",
         default=os.getenv("OPENROUTER_BASE_URL"),
-        help="Override OpenRouter base URL (default: https://openrouter.ai/api/v1)",
+        help="Override OpenRouter base URL (default: https://router.requesty.ai/v1)",
     )
     args = ap.parse_args()
 

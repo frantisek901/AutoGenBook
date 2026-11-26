@@ -251,7 +251,7 @@ def synthesize_speech_openrouter_tts(
 
     response_format = "mp3" if Path(out_path).suffix.lower() == ".mp3" else "pcm"
     voice = os.getenv("OPENROUTER_TTS_VOICE", DEFAULT_OPENROUTER_TTS_VOICE).strip() or DEFAULT_OPENROUTER_TTS_VOICE
-    url = "https://openrouter.ai/api/v1/audio/speech"
+    url = "https://router.requesty.ai/v1/audio/speech"
     payload = {
         "model": model_name,
         "input": text,
@@ -505,7 +505,7 @@ def generate_slide_image_openrouter(
     base_url = (
         os.environ.get("OPENROUTER_BASE_URL", "").strip()
         or os.environ.get("AUTOGENBOOK_LLM_BASE_URL", "").strip()
-        or "https://openrouter.ai/api/v1"
+        or "https://router.requesty.ai/v1"
     )
     base_url = base_url.rstrip("/")
     for suffix in ("/chat/completions", "/completions"):

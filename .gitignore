@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.coverage
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Run artifacts (outputs live outside git; see docs/PROJECT_SETUP.md)
+output/
+out/
+runs/
+tests/out_smoke*/
+tests/_tmp_*/
+.kb_cache/
+
+# Editor / IDE
+.posit/
+.vscode/
+.idea/
+*.Rproj.user/
+
+# OS / sync noise
+*Zone.Identifier
+.DS_Store
+Thumbs.db
+desktop.ini

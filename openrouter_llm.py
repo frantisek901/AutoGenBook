@@ -20,7 +20,7 @@ from autogenbook.openrouter_usage import (
 )
 
 
-DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_OPENROUTER_BASE_URL = "https://router.requesty.ai/v1"
 OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL)
 MCP_TOOL_SYSTEM_PROMPT = (
     "You can call MCP tools via the tool interface when external data is needed "

@@ -1,0 +1,11 @@
+# Normalize line endings to LF in the repository.
+* text=auto eol=lf
+
+# Binary artifacts
+*.pdf binary
+*.png binary
+*.jpg binary
+*.pptx binary
+*.docx binary
+*.wav binary
+*.mp4 binary

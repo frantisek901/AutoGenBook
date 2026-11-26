@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 
-DEFAULT_OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+DEFAULT_OPENROUTER_MODELS_URL = "https://router.requesty.ai/v1/models"
 _MODELS_CACHE: Dict[str, List[Dict[str, Any]]] = {}
 
 
