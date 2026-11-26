@@ -18,11 +18,11 @@ def _normalize_models_url(base_url: Optional[str]) -> str:
         if base.endswith(suffix):
             base = base[: -len(suffix)]
             break
-    if base.endswith("/api/v1"):
-        return f"{base}/models"
-    if base.endswith("/api/v1/models"):
+    if base.endswith("/models"):
         return base
-    return f"{base}/api/v1/models"
+    if base.endswith("/v1"):
+        return f"{base}/models"
+    return f"{base}/v1/models"
 
 
 def _to_decimal(x: Any, default: Optional[Decimal] = None) -> Optional[Decimal]:
@@ -94,11 +94,18 @@ def get_model_token_pricing(
     models = fetch_models(api_key=api_key, base_url=base_url, timeout_s=timeout_s)
     model = find_model(models, model_id, allow_fuzzy=allow_fuzzy)
     pricing = model.get("pricing") or {}
-    if not isinstance(pricing, dict):
+    prompt_price: Optional[Decimal]
+    completion_price: Optional[Decimal]
+    if isinstance(pricing, dict):
+        # OpenRouter shape: {"prompt": "0.00000025", "completion": "0.000002"}
+        prompt_price = _to_decimal(pricing.get("prompt"))
+        completion_price = _to_decimal(pricing.get("completion"))
+    else:
+        # Requesty shape: top-level input_price/output_price (per token) and a
+        # tiered list under "pricing".
         pricing = {}
-
-    prompt_price = _to_decimal(pricing.get("prompt"))
-    completion_price = _to_decimal(pricing.get("completion"))
+        prompt_price = _to_decimal(model.get("input_price"))
+        completion_price = _to_decimal(model.get("output_price"))
     per_million = Decimal("1000000")
 
     return {

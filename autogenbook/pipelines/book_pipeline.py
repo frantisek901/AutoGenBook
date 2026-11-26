@@ -23,6 +23,7 @@ from book_builder import (
     subdivide_graph,
 )
 from openrouter_llm import LLMConfig, OpenRouterLLM
+from autogenbook.providers import default_model as provider_default_model
 from autogenbook.audit.latex_auditor import AuditorConfig, audit_latex
 from autogenbook.audit.types import AuditSeverity
 from autogenbook.llm_usage import log_usage, write_run_meta
@@ -114,6 +115,12 @@ def _format_duration(seconds: float) -> str:
     return f"{sec}s"
 
 
+def _redundancy_model() -> str:
+    """Model for the structure-redundancy review; defaults to the provider default."""
+    override = os.environ.get("AUTOGENBOOK_MODEL_REDUNDANCY", "").strip()
+    return override or provider_default_model()
+
+
 def _revise_book_json_for_redundancy(
     book_json: dict,
     out_dir: Path,
@@ -126,7 +133,7 @@ def _revise_book_json_for_redundancy(
 
     llm = OpenRouterLLM(
         LLMConfig(
-            model="openai/gpt-5-pro",
+            model=_redundancy_model(),
             temperature=0.2,
         )
     )
@@ -177,7 +184,7 @@ def _write_run_meta(
 ) -> None:
     models = {
         "primary": llm.config.model if llm is not None else None,
-        "redundancy": "openai/gpt-5-pro",
+        "redundancy": _redundancy_model(),
     }
     token_totals = {
         "primary": llm.get_total_tokens() if llm is not None else 0,

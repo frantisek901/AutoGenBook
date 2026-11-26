@@ -24,6 +24,40 @@ TARGET_SR = 22050
 TARGET_SUBTYPE = "PCM_16"
 TARGET_CHANNELS = 1
 DEFAULT_OPENROUTER_TTS_MODEL = "openai/gpt-4o-mini-tts-2025-12-15"
+
+def _media_api_key() -> str:
+    """API key for media endpoints (TTS/images): explicit media key, else active provider key."""
+    explicit = os.environ.get("AUTOGENBOOK_MEDIA_API_KEY", "").strip()
+    if explicit:
+        return explicit
+    try:
+        from autogenbook.providers import resolve_provider
+
+        return resolve_provider().api_key
+    except Exception:
+        return (
+            os.getenv("REQUESTY_API_KEY")
+            or os.getenv("OPENROUTER_API_KEY")
+            or os.getenv("AUTOGENBOOK_LLM_API_KEY")
+            or os.getenv("OPENAI_API_KEY")
+            or ""
+        )
+
+
+def _media_base_url() -> str:
+    """Base URL for media endpoints; defaults to the active provider base URL."""
+    explicit = os.environ.get("AUTOGENBOOK_MEDIA_BASE_URL", "").strip()
+    if explicit:
+        base = explicit
+    else:
+        try:
+            from autogenbook.providers import resolve_provider
+
+            base = resolve_provider().base_url
+        except Exception:
+            base = os.environ.get("AUTOGENBOOK_LLM_BASE_URL", "").strip() or "https://router.requesty.ai/v1"
+    return base.rstrip("/")
+
 DEFAULT_OPENROUTER_TTS_VOICE = "alloy"
 
 _XTTS_MODEL = None
@@ -245,13 +279,13 @@ def synthesize_speech_openrouter_tts(
     model_name: str = DEFAULT_OPENROUTER_TTS_MODEL,
     out_dir: Optional[Path] = None,
 ) -> None:
-    api_key = os.getenv("OPENROUTER_API_KEY")
+    api_key = _media_api_key()
     if not api_key:
-        raise RuntimeError("Please set OPENROUTER_API_KEY environment variable.")
+        raise RuntimeError("Missing API key for TTS (set REQUESTY_API_KEY / OPENROUTER_API_KEY).")
 
     response_format = "mp3" if Path(out_path).suffix.lower() == ".mp3" else "pcm"
     voice = os.getenv("OPENROUTER_TTS_VOICE", DEFAULT_OPENROUTER_TTS_VOICE).strip() or DEFAULT_OPENROUTER_TTS_VOICE
-    url = "https://router.requesty.ai/v1/audio/speech"
+    url = f"{_media_base_url()}/audio/speech"
     payload = {
         "model": model_name,
         "input": text,
@@ -498,15 +532,11 @@ def generate_slide_image_openrouter(
     size: str = DEFAULT_IMAGE_SIZE,
     out_dir: Optional[Path] = None,
 ) -> None:
-    api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("AUTOGENBOOK_LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
+    api_key = _media_api_key()
     if not api_key:
-        raise RuntimeError("Missing OPENROUTER_API_KEY for image generation.")
+        raise RuntimeError("Missing API key for image generation (set REQUESTY_API_KEY / OPENROUTER_API_KEY).")
 
-    base_url = (
-        os.environ.get("OPENROUTER_BASE_URL", "").strip()
-        or os.environ.get("AUTOGENBOOK_LLM_BASE_URL", "").strip()
-        or "https://router.requesty.ai/v1"
-    )
+    base_url = _media_base_url()
     base_url = base_url.rstrip("/")
     for suffix in ("/chat/completions", "/completions"):
         if base_url.endswith(suffix):

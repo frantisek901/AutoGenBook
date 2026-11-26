@@ -47,6 +47,15 @@ def get_openrouter_usage_totals() -> Dict[str, Any]:
     return copy_totals(_OPENROUTER_USAGE_TOTALS)
 
 
+def _provider_info() -> Dict[str, Any]:
+    try:
+        from autogenbook.providers import describe_provider
+
+        return dict(describe_provider())
+    except Exception as exc:  # pragma: no cover - defensive
+        return {"error": str(exc)}
+
+
 def serialize_args(args: Any) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     for key, value in vars(args).items():
@@ -86,6 +95,7 @@ def write_run_meta(
         "status": status,
         "error": error,
         "args": serialize_args(args),
+        "provider": _provider_info(),
         "models": models or {},
         "token_totals": token_totals or {},
         "cost_totals_usd": cost_totals_usd or {},

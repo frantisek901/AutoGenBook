@@ -11,6 +11,8 @@ from openai import OpenAI
 
 from mcp_gateway import get_mcp_gateway
 from autogenbook.prompts.registry import get_prompt_optional
+from autogenbook.providers import mini_model as _provider_mini_model
+from autogenbook.providers import resolve_provider
 from autogenbook.openrouter_pricing import get_model_token_pricing
 from autogenbook.openrouter_usage import (
     extract_cost_breakdown,
@@ -22,6 +24,8 @@ from autogenbook.openrouter_usage import (
 
 DEFAULT_OPENROUTER_BASE_URL = "https://router.requesty.ai/v1"
 OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL)
+# Sentinel: "use the provider's default model" (resolved at client construction).
+DEFAULT_MODEL = "__provider_default__"
 MCP_TOOL_SYSTEM_PROMPT = (
     "You can call MCP tools via the tool interface when external data is needed "
     "(web search, arXiv, paper search). Prefer paper tools such as search_papers, "
@@ -42,6 +46,7 @@ _TRANSIENT_ERROR_TOKENS = (
     "bad gateway",
     "gateway timeout",
     "overloaded",
+    "408",
     "429",
     "500",
     "502",
@@ -61,13 +66,29 @@ def _is_transient_error(exc: Exception) -> bool:
 
 
 def _looks_like_openrouter(base_url: str) -> bool:
-    return "openrouter.ai" in base_url.lower()
+    lowered = base_url.lower()
+    return "openrouter.ai" in lowered or "requesty.ai" in lowered
 
 
-def _backoff_seconds(attempt: int, base: float = 0.6, cap: float = 8.0) -> float:
+def _backoff_seconds(attempt: int, base: float = 1.0, cap: float = 60.0) -> float:
     delay = min(cap, base * (2 ** attempt))
     jitter = 0.2 * delay
     return delay + (jitter * (0.5 - (time.time() % 1)))
+
+
+def _retry_after_seconds(exc: Exception) -> Optional[float]:
+    """Honor Retry-After header on 429/503 responses when the SDK exposes it."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    value = headers.get("retry-after") or headers.get("Retry-After")
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        return None
 
 
 def _json_only_prompt() -> str:
@@ -76,35 +97,49 @@ def _json_only_prompt() -> str:
 
 @dataclass(frozen=True)
 class LLMConfig:
-    model: str = "openai/gpt-5-mini"
+    model: str = DEFAULT_MODEL
     temperature: float = 0.2
     max_tokens: Optional[int] = None
     input_cost_per_million: Optional[float] = None
     output_cost_per_million: Optional[float] = None
     base_url: Optional[str] = None
     api_key: Optional[str] = None
+    stream: Optional[bool] = None
+    timeout_s: Optional[float] = None
 
 
 class OpenRouterLLM:
     """
     Minimal OpenAI-compatible chat client.
 
-    - API key is read from OPENROUTER_API_KEY (or AUTOGENBOOK_LLM_API_KEY / OPENAI_API_KEY).
-    - Base URL defaults to OpenRouter but can be overridden via AUTOGENBOOK_LLM_BASE_URL.
+    Provider (base URL, API key, default models, streaming) is resolved by
+    `autogenbook.providers.resolve_provider` from AUTOGENBOOK_PROVIDER and the
+    provider-specific key (REQUESTY_API_KEY, CERIT_API_KEY, OPENROUTER_API_KEY).
+    Explicit `LLMConfig.base_url` / `api_key` override the environment.
     """
 
     def __init__(self, config: Optional[LLMConfig] = None) -> None:
         self.config = config or LLMConfig()
+        provider = resolve_provider(base_url=self.config.base_url, api_key=self.config.api_key)
+        self.provider = provider
+
+        model = self.config.model
+        if not model or model == DEFAULT_MODEL:
+            model = provider.default_model
         if os.environ.get("AUTOGENBOOK_FORCE_MINI_MODEL", "").strip().lower() in {"1", "true", "yes", "on"}:
-            self.config = LLMConfig(
-                model="openai/gpt-5-mini",
-                temperature=self.config.temperature,
-                max_tokens=self.config.max_tokens,
-                input_cost_per_million=self.config.input_cost_per_million,
-                output_cost_per_million=self.config.output_cost_per_million,
-                base_url=self.config.base_url,
-                api_key=self.config.api_key,
-            )
+            model = provider.mini_model
+        self.config = LLMConfig(
+            model=model,
+            temperature=self.config.temperature,
+            max_tokens=self.config.max_tokens,
+            input_cost_per_million=self.config.input_cost_per_million,
+            output_cost_per_million=self.config.output_cost_per_million,
+            base_url=provider.base_url,
+            api_key=provider.api_key,
+            stream=provider.stream if self.config.stream is None else self.config.stream,
+            timeout_s=provider.timeout_s if self.config.timeout_s is None else self.config.timeout_s,
+        )
+        self.stream = bool(self.config.stream)
         self.total_tokens = 0
         self.total_cost_usd: float = 0.0
         self.last_usage: Dict[str, int] = {}
@@ -117,25 +152,9 @@ class OpenRouterLLM:
         self.output_cost_per_million = self.config.output_cost_per_million
         self._mcp_gateway = get_mcp_gateway()
         self.last_tool_results: List[Dict[str, Any]] = []
-        base_url = (
-            (self.config.base_url or "").strip()
-            or os.environ.get("AUTOGENBOOK_LLM_BASE_URL", "").strip()
-            or OPENROUTER_BASE_URL
-        )
+        base_url = provider.base_url
         self.base_url = base_url
-        api_key = (
-            (self.config.api_key or "").strip()
-            or os.environ.get("OPENROUTER_API_KEY", "").strip()
-            or os.environ.get("AUTOGENBOOK_LLM_API_KEY", "").strip()
-            or os.environ.get("OPENAI_API_KEY", "").strip()
-        )
-        if not api_key:
-            if _looks_like_openrouter(base_url):
-                raise RuntimeError(
-                    "Missing OPENROUTER_API_KEY. "
-                    "Set it before running (e.g. export OPENROUTER_API_KEY=...)."
-                )
-            api_key = "local"
+        api_key = provider.api_key
 
         # Optional OpenRouter headers (recommended but not required).
         extra_headers: Dict[str, str] = {}
@@ -157,7 +176,7 @@ class OpenRouterLLM:
         }
         if (
             not pricing_disabled
-            and _looks_like_openrouter(base_url)
+            and provider.uses_openrouter_pricing
             and (self.input_cost_per_million is None or self.output_cost_per_million is None)
         ):
             allow_fuzzy = os.environ.get("OPENROUTER_PRICING_FUZZY", "").strip().lower() in {
@@ -186,6 +205,9 @@ class OpenRouterLLM:
             api_key=api_key,
             base_url=base_url,
             default_headers=extra_headers or None,
+            timeout=self.config.timeout_s,
+            # Retries are handled in _chat_once with our own backoff/logging.
+            max_retries=0,
         )
 
     def _apply_usage(self, usage: Any, *, payload: Optional[Dict[str, Any]] = None, headers=None) -> None:
@@ -336,6 +358,84 @@ class OpenRouterLLM:
                 return {"_raw": raw}
         return {"_raw": str(raw)}
 
+    def _assemble_stream(self, stream: Any) -> tuple[Any, Optional[Dict[str, Any]]]:
+        """
+        Consume a chat-completion stream and rebuild a non-streaming-like
+        response object (SimpleNamespace) plus a raw payload dict with usage.
+        """
+        from types import SimpleNamespace
+
+        content_parts: List[str] = []
+        tool_calls: Dict[int, Dict[str, Any]] = {}
+        finish_reason: Optional[str] = None
+        usage_obj: Any = None
+        model_name: Optional[str] = None
+        response_id: Optional[str] = None
+        extra_usage: Dict[str, Any] = {}
+
+        for chunk in stream:
+            if getattr(chunk, "model", None):
+                model_name = chunk.model
+            if getattr(chunk, "id", None):
+                response_id = chunk.id
+            if getattr(chunk, "usage", None) is not None:
+                usage_obj = chunk.usage
+                try:
+                    dumped = chunk.model_dump()
+                    if isinstance(dumped.get("usage"), dict):
+                        extra_usage = dumped["usage"]
+                except Exception:
+                    pass
+            choices = getattr(chunk, "choices", None) or []
+            if not choices:
+                continue
+            choice = choices[0]
+            if getattr(choice, "finish_reason", None):
+                finish_reason = choice.finish_reason
+            delta = getattr(choice, "delta", None)
+            if delta is None:
+                continue
+            piece = getattr(delta, "content", None)
+            if piece:
+                content_parts.append(piece)
+            for tc in getattr(delta, "tool_calls", None) or []:
+                idx = getattr(tc, "index", 0) or 0
+                slot = tool_calls.setdefault(
+                    idx,
+                    {"id": None, "type": "function", "function": {"name": "", "arguments": ""}},
+                )
+                if getattr(tc, "id", None):
+                    slot["id"] = tc.id
+                func = getattr(tc, "function", None)
+                if func is not None:
+                    if getattr(func, "name", None):
+                        slot["function"]["name"] += func.name
+                    if getattr(func, "arguments", None):
+                        slot["function"]["arguments"] += func.arguments
+
+        message = SimpleNamespace(
+            role="assistant",
+            content="".join(content_parts),
+            tool_calls=[tool_calls[i] for i in sorted(tool_calls)] or None,
+            function_call=None,
+        )
+        choice_ns = SimpleNamespace(index=0, message=message, finish_reason=finish_reason)
+        resp = SimpleNamespace(
+            id=response_id,
+            model=model_name,
+            choices=[choice_ns],
+            usage=usage_obj,
+        )
+        payload: Dict[str, Any] = {"id": response_id, "model": model_name}
+        if extra_usage:
+            payload["usage"] = extra_usage
+        elif usage_obj is not None and hasattr(usage_obj, "model_dump"):
+            try:
+                payload["usage"] = usage_obj.model_dump()
+            except Exception:
+                pass
+        return resp, payload
+
     def _chat_once(
         self,
         messages: List[Dict[str, Any]],
@@ -360,14 +460,24 @@ class OpenRouterLLM:
             if tool_choice is not None:
                 kwargs["tool_choice"] = tool_choice
 
+        use_stream = self.stream
+        if use_stream:
+            kwargs["stream"] = True
+            kwargs["stream_options"] = {"include_usage": True}
+
         resp = None
         last_err: Optional[Exception] = None
         raw_headers = None
         raw_payload: Optional[Dict[str, Any]] = None
-        max_retries = int(os.environ.get("OPENROUTER_MAX_RETRIES", "3") or 3)
+        max_retries = int(
+            os.environ.get("AUTOGENBOOK_LLM_MAX_RETRIES", os.environ.get("OPENROUTER_MAX_RETRIES", "5")) or 5
+        )
         for attempt in range(max_retries + 1):
             try:
-                if hasattr(self._client.chat.completions, "with_raw_response"):
+                if use_stream:
+                    stream = self._client.chat.completions.create(**kwargs)
+                    resp, raw_payload = self._assemble_stream(stream)
+                elif hasattr(self._client.chat.completions, "with_raw_response"):
                     raw = self._client.chat.completions.with_raw_response.create(**kwargs)
                     raw_headers = dict(getattr(raw, "headers", {}) or {})
                     resp = raw.parse()
@@ -388,11 +498,18 @@ class OpenRouterLLM:
                 if attempt >= max_retries or not _is_transient_error(exc):
                     if isinstance(exc, json.JSONDecodeError):
                         raise RuntimeError(
-                            "OpenRouter returned a non-JSON response. "
+                            "LLM gateway returned a non-JSON response. "
                             "Retry or check network/proxy/rate limits."
                         ) from exc
                     raise
-                time.sleep(_backoff_seconds(attempt))
+                delay = _retry_after_seconds(exc)
+                if delay is None:
+                    delay = _backoff_seconds(attempt)
+                print(
+                    f"[LLM] transient error ({exc.__class__.__name__}: {str(exc)[:120]}); "
+                    f"retry {attempt + 1}/{max_retries} in {delay:.1f}s"
+                )
+                time.sleep(delay)
         if last_err is not None:
             raise last_err
         usage = getattr(resp, "usage", None)

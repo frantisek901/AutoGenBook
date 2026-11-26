@@ -5,17 +5,33 @@ import os
 from pathlib import Path
 
 from autogenbook.orchestrator import run as run_orchestrator
+from autogenbook.providers import PROVIDERS, describe_provider, load_env_files
 from autogenbook.state import RunContext
 
-os.environ["OPENROUTER_INPUT_COST_PER_M"] = "0.25"
-os.environ["OPENROUTER_OUTPUT_COST_PER_M"] = "2"
 os.environ["PYTHONUTF8"] = "1"
+load_env_files()
 
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         prog="autogenbook",
-        description="AutoGenBook CLI (OpenRouter + optional RAG knowledge base).",
+        description="AutoGenBook CLI (OpenAI-compatible LLM providers + optional RAG knowledge base).",
+    )
+    p.add_argument(
+        "--provider",
+        choices=sorted(PROVIDERS),
+        default=None,
+        help="LLM provider: requesty|cerit|openrouter|custom (default: $AUTOGENBOOK_PROVIDER or requesty).",
+    )
+    p.add_argument(
+        "--model",
+        default=None,
+        help="Default model id for the provider (overrides $AUTOGENBOOK_MODEL).",
+    )
+    p.add_argument(
+        "--model-mini",
+        default=None,
+        help="Cheap model id for auxiliary calls (overrides $AUTOGENBOOK_MODEL_MINI).",
     )
     p.add_argument(
         "--mode",
@@ -345,8 +361,22 @@ def main(argv=None) -> int:
         args.max_iters = 3
     if getattr(args, "fail_fast_schema", False):
         os.environ["AUTOGENBOOK_FAIL_FAST_SCHEMA"] = "1"
+    if getattr(args, "provider", None):
+        os.environ["AUTOGENBOOK_PROVIDER"] = str(args.provider)
+    if getattr(args, "model", None):
+        os.environ["AUTOGENBOOK_MODEL"] = str(args.model)
+    if getattr(args, "model_mini", None):
+        os.environ["AUTOGENBOOK_MODEL_MINI"] = str(args.model_mini)
     if getattr(args, "llm_base_url", None):
         os.environ["AUTOGENBOOK_LLM_BASE_URL"] = str(args.llm_base_url)
+    info = describe_provider()
+    if "error" in info:
+        print(f"Chyba: {info['error']}")
+        return 2
+    print(
+        f"[LLM] provider={info['provider']} base_url={info['base_url']} "
+        f"model={info['default_model']} mini={info['mini_model']} stream={info['stream']}"
+    )
     out_dir = Path(args.out_dir).expanduser().resolve()
     args.run_ctx = RunContext.create(out_dir=out_dir, mode=args.mode)
     return run_orchestrator(args)
