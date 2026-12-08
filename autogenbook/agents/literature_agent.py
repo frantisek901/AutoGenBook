@@ -95,8 +95,10 @@ class WebLiteratureAgent:
             keywords_text = str(keywords)
 
         query = " ".join([idea, keywords_text]).strip()
-        items = context.retrieval_manager.retrieve(query, k=8, allow_web=False)
-        web_items = [i for i in items if i.kind == "web"]
+        items = context.retrieval_manager.retrieve(query, k=8, allow_web=True)
+        # MCP paper search and Tavily both emit kind="web"; KB chunks are excluded
+        # because they are the user's own sources, not related work.
+        web_items = [i for i in items if i.kind == "web" and (i.title or i.url)]
 
         if not web_items:
             return {
