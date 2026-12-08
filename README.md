@@ -445,7 +445,7 @@ Source: `main.py:parse_args`, `autogenbook/pipelines/reviewer_pipeline.py:run_re
 
 ## Environment variables (complete)
 
-Variables may come from the process environment or from a `.env` file (`$AUTOGENBOOK_ENV_FILE`, `./.env`, `<repo>/.env`, `~/.config/autogenbook/env`; process environment always wins). (`autogenbook/providers.py:load_env_files`)
+Variables may come from the process environment or from a `.env` file, in this order: `$AUTOGENBOOK_ENV_FILE`, `$AUTOGENBOOK_PERSONAL_ENV_FILE` (default `~/notebooks/.env`), `./.env`, `<repo>/.env`, `~/.config/autogenbook/env`, `~/.config/autogenbook/.env`; process environment always wins. (`autogenbook/providers.py:load_env_files`)
 
 ### LLM provider and models
 
@@ -464,7 +464,8 @@ Variables may come from the process environment or from a `.env` file (`$AUTOGEN
 | `AUTOGENBOOK_LLM_STREAM` | No | Force streaming on/off (CERIT streams by default). | `autogenbook/providers.py:resolve_provider` |
 | `AUTOGENBOOK_LLM_TIMEOUT` | No | Per-request timeout in seconds (600 default; 1800 for CERIT). | `autogenbook/providers.py:resolve_provider` |
 | `AUTOGENBOOK_LLM_MAX_RETRIES` | No | Retries for transient errors (default 5, honours `Retry-After`); `OPENROUTER_MAX_RETRIES` is an alias. | `openrouter_llm.py:_chat_once` |
-| `AUTOGENBOOK_ENV_FILE` | No | Extra `.env` file loaded first. | `autogenbook/providers.py:load_env_files` |
+| `AUTOGENBOOK_ENV_FILE` | No | Extra `.env` file loaded first (overrides `AUTOGENBOOK_PERSONAL_ENV_FILE`). | `autogenbook/providers.py:load_env_files` |
+| `AUTOGENBOOK_PERSONAL_ENV_FILE` | No | Personal env file loaded before `./.env`; default `~/notebooks/.env`, set empty to disable. | `autogenbook/providers.py:DEFAULT_PERSONAL_ENV_FILE` |
 | `AUTOGENBOOK_MEDIA_API_KEY` / `AUTOGENBOOK_MEDIA_BASE_URL` | No | Key / base URL for presentation TTS and image calls (default: active provider). | `autogenbook/presentation_media.py:_media_api_key`, `autogenbook/presentation_media.py:_media_base_url` |
 
 ### OpenRouter / Requesty extras

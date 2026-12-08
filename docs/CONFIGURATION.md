@@ -7,7 +7,7 @@
 3. `.env` files, loaded once at startup; a variable already present in the process environment is never overwritten. (`autogenbook/providers.py:load_env_files`)
 4. Defaults embedded in code (lowest priority). (`main.py:parse_args`, `autogenbook/providers.py:PROVIDERS`, `rag_kb.py:KnowledgeBase.build_from_directory`)
 
-`.env` lookup order (first file that defines a key wins): `$AUTOGENBOOK_ENV_FILE`, `./.env`, `<repo root>/.env`, `~/.config/autogenbook/env`. Copy `.env.example` to `.env` to start; `.env` is git-ignored. (`autogenbook/providers.py:load_env_files`, `.env.example`, `.gitignore`)
+`.env` lookup order (first file that defines a key wins): `$AUTOGENBOOK_ENV_FILE`, the personal env file (`$AUTOGENBOOK_PERSONAL_ENV_FILE`, default `~/notebooks/.env`), `./.env`, `<repo root>/.env`, `~/.config/autogenbook/env`, `~/.config/autogenbook/.env`. Copy `.env.example` to `.env` to start; `.env` is git-ignored. (`autogenbook/providers.py:load_env_files`, `.env.example`, `.gitignore`)
 
 Model override precedence for proposal/reviewer: CLI flag first, then environment variable. (`autogenbook/pipelines/proposal_pipeline.py:_resolve_model_override`, `autogenbook/pipelines/reviewer_pipeline.py:_resolve_model_override`)
 
@@ -66,7 +66,8 @@ See `docs/API_REFERENCE.md` for the full CLI reference. (`docs/API_REFERENCE.md`
 | `AUTOGENBOOK_MODEL_MINI_<PROVIDER>` | No | Per-provider cheap model. | `autogenbook/providers.py:_model_from_env` |
 | `AUTOGENBOOK_MODEL_REDUNDANCY` | No | Model for the book-structure redundancy review (default: provider default model). | `autogenbook/pipelines/book_pipeline.py:_redundancy_model` |
 | `AUTOGENBOOK_FORCE_MINI_MODEL` | No | Use the provider's mini model for every call (cheap dev runs). | `openrouter_llm.py:OpenRouterLLM.__init__` |
-| `AUTOGENBOOK_ENV_FILE` | No | Extra `.env` file loaded first. | `autogenbook/providers.py:load_env_files` |
+| `AUTOGENBOOK_ENV_FILE` | No | Extra `.env` file loaded first (overrides `AUTOGENBOOK_PERSONAL_ENV_FILE`). | `autogenbook/providers.py:load_env_files` |
+| `AUTOGENBOOK_PERSONAL_ENV_FILE` | No | Personal env file loaded before `./.env`; default `~/notebooks/.env`, set empty to disable. | `autogenbook/providers.py:DEFAULT_PERSONAL_ENV_FILE` |
 
 ### LLM transport
 

@@ -138,14 +138,21 @@ def load_env_file(path: Path, *, override: bool = False) -> int:
     return count
 
 
+#: Personal env file used across notebooks/projects on this machine. Loaded before
+#: the repository `.env` so a stale key committed to a project does not shadow it.
+#: Override with $AUTOGENBOOK_PERSONAL_ENV_FILE (set it empty to disable).
+DEFAULT_PERSONAL_ENV_FILE = "~/notebooks/.env"
+
+
 def load_env_files(*, force: bool = False) -> list[Path]:
     """
     Load environment files in priority order (first wins, process env wins over all):
 
     1. $AUTOGENBOOK_ENV_FILE (if set)
-    2. ./.env (current working directory)
-    3. <repo root>/.env
-    4. ~/.config/autogenbook/env
+    2. personal env file: $AUTOGENBOOK_PERSONAL_ENV_FILE or ~/notebooks/.env
+    3. ./.env (current working directory)
+    4. <repo root>/.env
+    5. ~/.config/autogenbook/env (and ~/.config/autogenbook/.env)
     """
     global _ENV_LOADED
     if _ENV_LOADED and not force:
@@ -155,9 +162,14 @@ def load_env_files(*, force: bool = False) -> list[Path]:
     explicit = os.environ.get("AUTOGENBOOK_ENV_FILE", "").strip()
     if explicit:
         candidates.append(Path(explicit).expanduser())
+    personal = os.environ.get("AUTOGENBOOK_PERSONAL_ENV_FILE", DEFAULT_PERSONAL_ENV_FILE)
+    personal = personal.strip()
+    if personal:
+        candidates.append(Path(personal).expanduser())
     candidates.append(Path.cwd() / ".env")
     candidates.append(Path(__file__).resolve().parents[1] / ".env")
     candidates.append(Path.home() / ".config" / "autogenbook" / "env")
+    candidates.append(Path.home() / ".config" / "autogenbook" / ".env")
     loaded: list[Path] = []
     seen: set[Path] = set()
     for p in candidates:
