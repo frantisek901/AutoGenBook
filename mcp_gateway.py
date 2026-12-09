@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from getpass import getpass
 from dataclasses import dataclass
@@ -165,6 +166,14 @@ class MCPGatewayClient:
 
     def _prompt_for_api_key(self) -> None:
         if self.api_key or not self.enabled:
+            return
+        # Never block batch / background runs on a prompt.
+        noninteractive = os.environ.get("AUTOGENBOOK_NONINTERACTIVE", "").strip().lower() in {"1", "true", "yes", "on"}
+        try:
+            is_tty = sys.stdin is not None and sys.stdin.isatty()
+        except Exception:
+            is_tty = False
+        if noninteractive or not is_tty:
             return
         try:
             if self.prompt_echo:

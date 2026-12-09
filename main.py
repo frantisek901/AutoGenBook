@@ -35,7 +35,7 @@ def parse_args(argv=None):
     )
     p.add_argument(
         "--mode",
-        choices=["book", "paper", "presentation", "scientist", "proposal", "reviewer"],
+        choices=["book", "paper", "presentation", "scientist", "proposal", "reviewer", "research"],
         default="book",
         help="Režim běhu (default: book).",
     )
@@ -121,6 +121,44 @@ def parse_args(argv=None):
         default="proposal_input.txt",
         help="Vstupni TXT soubor pro proposal mode (default: proposal_input.txt).",
     )
+    # Research mode (literature review / rešerše)
+    r = p.add_argument_group("research mode", "Rešerše: --mode research (viz docs/RESEARCH_MODE.md)")
+    r.add_argument("--research-input", default=None,
+                   help="Vstupní TXT s tématem (default: input/research/research_input.txt).")
+    r.add_argument("--research-topic", default=None, help="Téma přímo z příkazové řádky (místo --research-input).")
+    r.add_argument("--research-language", default=None,
+                   help="Jazyk výsledné rešerše: cs|en (default: řádek 'Language:' ve vstupu, jinak en).")
+    r.add_argument("--research-query-langs", default="en",
+                   help="Jazyky vyhledávacích dotazů, čárkou, např. en,cs (default: en).")
+    r.add_argument("--research-backends", default=None,
+                   help="Zdroje: openalex,crossref,tavily,semanticscholar,arxiv,mcp "
+                        "(default: openalex,crossref,tavily [+semanticscholar s klíčem]).")
+    r.add_argument("--research-max-sources", type=int, default=40, help="Max. zahrnutých zdrojů (default: 40).")
+    r.add_argument("--research-per-query", type=int, default=25, help="Výsledků na dotaz a databázi (default: 25).")
+    r.add_argument("--research-web-per-query", type=int, default=8, help="Výsledků z webu (Tavily) na dotaz (default: 8).")
+    r.add_argument("--research-rounds", type=int, default=2, help="Max. kol hledání (default: 2).")
+    r.add_argument("--research-min-per-question", type=int, default=4,
+                   help="Min. zdrojů na výzkumnou otázku (default: 4).")
+    r.add_argument("--research-min-score", type=int, default=2, choices=[1, 2, 3],
+                   help="Min. skóre relevance 0-3 pro zahrnutí (default: 2).")
+    r.add_argument("--research-queries-per-lang", type=int, default=6,
+                   help="Počet dotazů na jazyk v 1. kole (default: 6).")
+    r.add_argument("--research-year-from", type=int, default=None, help="Jen publikace od roku.")
+    r.add_argument("--research-year-to", type=int, default=None, help="Jen publikace do roku.")
+    r.add_argument("--research-seed", default=None,
+                   help="Známé zdroje (.bib nebo seznam DOI/arXiv/titulů po řádcích) - vždy zahrnuty.")
+    r.add_argument("--research-exclude", default=None, help="Zdroje k vyřazení (stejný formát jako --research-seed).")
+    r.add_argument("--research-sources-only", action="store_true",
+                   help="Skončit po screeningu (sources.csv, refs.bib) bez syntézy - levné.")
+    r.add_argument("--research-dry-run", action="store_true",
+                   help="Jen plán dotazů + vyhledání (bez screeningu), vypíše počty.")
+    r.add_argument("--research-workers", type=int, default=4, help="Paralelních LLM volání (default: 4).")
+    r.add_argument("--research-words", type=int, default=3000, help="Cílová délka textu rešerše ve slovech (default: 3000).")
+    r.add_argument("--research-no-cited-pass", action="store_true",
+                   help="Vypnout druhý průchod OpenAlex řazený podle citovanosti.")
+    r.add_argument("--research-csl", default=None, help="CSL styl citací pro pandoc: 'iso690' = přibalená ČSN ISO 690 (autor-rok, česky), nebo cesta k .csl.")
+    r.add_argument("--no-docx", action="store_true", help="Research mode: negenerovat .docx.")
+
     p.add_argument(
         "--max-iters",
         type=int,
@@ -359,6 +397,12 @@ def main(argv=None) -> int:
             args.json_path = "presentation_structure.json"
     if args.mode == "proposal" and getattr(args, "max_iters", None) is None:
         args.max_iters = 3
+    if args.mode == "research":
+        backends = str(getattr(args, "research_backends", None) or "")
+        if "mcp" not in [b.strip() for b in backends.split(",")]:
+            # Research mode talks to OpenAlex/Crossref/Tavily directly; the MCP
+            # gateway is only needed for the optional "mcp" backend.
+            os.environ.setdefault("MCP_GATEWAY_ENABLE", "0")
     if getattr(args, "fail_fast_schema", False):
         os.environ["AUTOGENBOOK_FAIL_FAST_SCHEMA"] = "1"
     if getattr(args, "provider", None):

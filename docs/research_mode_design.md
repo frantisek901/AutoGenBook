@@ -1,6 +1,23 @@
 # Research mode: design proposal
 
-Status: proposal for decision, not implemented.
+Status: implemented (v1, 2026-12-08). User documentation: `docs/RESEARCH_MODE.md`.
+
+Decisions taken for v1 (section 8):
+
+1. Primary paper source: direct OpenAlex + Crossref HTTP clients
+   (`autogenbook/research/scholarly.py`); Semantic Scholar, arXiv and the MCP
+   gateway are optional backends. Tavily covers web / grey literature.
+2. Web search is on by default in research mode; no reachable external
+   backend = hard error (exit 3).
+3. Pandoc `[@key]` citations; unknown keys are removed and logged.
+4. Dedupe lives in `autogenbook/research/sources.py`; proposal mode keeps its
+   own copy for now (no change to proposal mode).
+
+Differences from the proposal below: code lives in `autogenbook/research/`
+(`sources.py`, `scholarly.py`, `search.py`, `llm_steps.py`, `render.py`) and
+`autogenbook/pipelines/research_pipeline.py`; prompts in `prompts/research/`.
+Added a selection step (seeds, per-question minimum, web share cap) and an
+OpenAlex "most cited" pass per query.
 Scope: a standalone `--mode research` that produces a literature review
 (rešerše) and a reusable, resumable source set that other modes can consume.
 

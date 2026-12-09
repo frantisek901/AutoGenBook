@@ -9,6 +9,7 @@ from .pipelines.presentation_pipeline import run_presentation
 from .pipelines.proposal_pipeline import run_proposal
 from .pipelines.scientist_pipeline import run_scientist
 from .pipelines.reviewer_pipeline import run_reviewer
+from .pipelines.research_pipeline import run_research
 from mcp_gateway import report_mcp_status
 
 
@@ -31,5 +32,7 @@ def run(args: Any) -> int:
         return run_proposal(args, run_ctx, logger)
     if mode == "reviewer":
         return run_reviewer(args, run_ctx, logger)
+    if mode == "research":
+        return run_research(args, run_ctx, logger)
     logger.error("Unknown mode '%s'.", mode)
     return 1

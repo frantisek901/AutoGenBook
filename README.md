@@ -1,6 +1,6 @@
 ﻿# AutoGenBook (CLI)
 
-AutoGenBook is a modular Python CLI for generating long-form documents from short specifications using mode-specific pipelines (book, paper, presentation, scientist, proposal, reviewer). Each pipeline builds a document graph, injects retrieval context, writes leaf sections with agent prompts, and assembles Markdown by default (book/paper) with optional LaTeX/PDF conversion; legacy LaTeX-first generation remains available. (`main.py:parse_args`, `autogenbook/orchestrator.py:run`, `autogenbook/pipelines/*`, `book_builder.py:build_markdown_document`, `book_builder.py:build_latex_document`, `book_builder.py:compile_pdf`)
+AutoGenBook is a modular Python CLI for generating long-form documents from short specifications using mode-specific pipelines (book, paper, presentation, scientist, proposal, reviewer, research). Research mode (literature search + review with OpenAlex/Crossref/Tavily) is documented in `docs/RESEARCH_MODE.md`. Each pipeline builds a document graph, injects retrieval context, writes leaf sections with agent prompts, and assembles Markdown by default (book/paper) with optional LaTeX/PDF conversion; legacy LaTeX-first generation remains available. (`main.py:parse_args`, `autogenbook/orchestrator.py:run`, `autogenbook/pipelines/*`, `book_builder.py:build_markdown_document`, `book_builder.py:build_latex_document`, `book_builder.py:compile_pdf`)
 
 This project exists to make long-form generation repeatable and auditable: structure is explicit (graph nodes with page budgets), sources are tracked via stable IDs, and optional audits can flag missing citations or unsupported numeric claims. (`book_builder.py:build_graph_from_book_json`, `autogenbook/graph/doc_graph.py`, `rag_kb.py:KnowledgeBase`, `autogenbook/retrieval/types.py:RetrievalItem`, `autogenbook/audit/latex_auditor.py:audit_latex`)
 
@@ -132,7 +132,7 @@ All flags are defined in `main.py:parse_args`. (`main.py:parse_args`)
 
 ### Core
 
-- `--mode {book,paper,presentation,scientist,proposal,reviewer}`: Select pipeline. (`main.py:parse_args`, `autogenbook/orchestrator.py:run`)
+- `--mode {book,paper,presentation,scientist,proposal,reviewer,research}`: Select pipeline (research: see `docs/RESEARCH_MODE.md`). (`main.py:parse_args`, `autogenbook/orchestrator.py:run`)
 - `--out-dir`, `-o`: Output directory. (`main.py:parse_args`, `autogenbook/state.py:RunContext`)
 - `--provider {requesty,cerit,openrouter,custom}`: LLM provider (default `$AUTOGENBOOK_PROVIDER` or `requesty`). (`main.py:parse_args`, `autogenbook/providers.py:resolve_provider`)
 - `--model`, `--model-mini`: Default and cheap model ids for the run; override per-provider defaults from `.env`. (`main.py:parse_args`, `autogenbook/providers.py:_model_from_env`)

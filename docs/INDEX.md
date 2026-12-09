@@ -2,6 +2,7 @@
 
 - README: `../README.md`
 - User guide: `USER_GUIDE.md`
+- Research mode (literature review): `RESEARCH_MODE.md`
 - Examples: `EXAMPLES.md`
 - Architecture: `ARCHITECTURE.md`
 - API reference (CLI): `API_REFERENCE.md`
@@ -16,6 +17,7 @@ Existing design notes:
 - Proposal mode repo analysis: `proposal_mode_repo_analysis.md`
 - Proposal mode design: `proposal_mode_design.md`
 - Proposal mode changes: `proposal_mode_changes.md`
+- Research mode design: `research_mode_design.md`
 
 Reference PDFs (source materials stored in `docs/`):
 - `AI - 101 tipu.pdf`
