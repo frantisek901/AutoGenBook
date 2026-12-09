@@ -74,6 +74,22 @@ Questions:                                       (optional; otherwise the planne
 - `--resume` reuses every finished artefact; screening and extraction resume per source.
   A fresh run in a non-empty directory moves old artefacts to `_previous_<timestamp>/`.
 
+## Long-form mode (large source sets)
+
+With more than `--research-longform-threshold` included sources (e.g. `--research-max-sources 0`)
+stages 6-7 change:
+
+1. **Outline** (`outline.json`): the default model groups all sources into chapters; each source
+   gets exactly one home chapter (left-out sources are placed in a second call, then by
+   research-question overlap).
+2. **Chapters** (`sections/T01.md` ...), written in parallel. Each chapter builds its argument on
+   relevance-3 sources and uses relevance-2 sources to corroborate, extend and check for missing
+   aspects. Sources not cited get up to two integration passes.
+3. **Introduction** and **closing part** (debates, answers to the research questions, gaps,
+   conclusion) written over the finished chapters.
+
+Every step is resumable per chapter. `AUTOGENBOOK_LLM_TIMEOUT=1800` is advisable for long chapters.
+
 ## Search backends (`--research-backends`)
 
 | Backend | Default | Notes |
@@ -103,7 +119,9 @@ and reruns do not spend API budget twice.
 | `--research-language cs\|en` | input `Language:` or `en` | Language of the review |
 | `--research-query-langs` | `en` | Query languages, e.g. `en,cs` |
 | `--research-backends` | `openalex,crossref,tavily` | See above |
-| `--research-max-sources N` | 40 | Included sources (rest of the relevant ones = `reserve`) |
+| `--research-max-sources N` | 40 | Included sources (rest of the relevant ones = `reserve`); `0` = all relevant sources, no web cap |
+| `--research-rescreen` | off | With `--resume`: screen the whole candidate pool again with the current `--model-mini` (no new searches); old screening, notes and text go to `_previous_screening_<timestamp>/` |
+| `--research-longform-threshold N` | 60 | Above N included sources the review is written chapter by chapter (see below) |
 | `--research-per-query K` | 25 | Hits per query per scholarly backend |
 | `--research-web-per-query K` | 8 | Hits per query from Tavily |
 | `--research-rounds N` | 2 | Search–screen–gap rounds |
@@ -116,7 +134,7 @@ and reruns do not spend API budget twice.
 | `--research-sources-only` | off | Stop after screening + selection (`sources.csv`, `refs.bib`) |
 | `--research-dry-run` | off | Plan + search only, no screening |
 | `--research-workers N` | 4 | Parallel LLM calls for screening/extraction |
-| `--research-words N` | 3000 | Target length of the review text |
+| `--research-words N` | 3000, long-form ~45 per source | Target length of the review text |
 | `--research-no-cited-pass` | off | Skip the OpenAlex "most cited" pass (halves OpenAlex requests) |
 | `--research-csl iso690\|FILE` | pandoc default (Chicago author-date) | Citation style; `iso690` = bundled ČSN ISO 690 author-date, Czech (`autogenbook/templates/csl/`, CC BY-SA 3.0, from the CSL styles repository) |
 | `--no-pdf`, `--no-docx` | off | Skip those exports |

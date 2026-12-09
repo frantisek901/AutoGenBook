@@ -55,7 +55,7 @@ def normalize_title(title: Optional[str]) -> str:
 def strip_markup(text: Optional[str]) -> str:
     if not text:
         return ""
-    cleaned = re.sub(r"<[^>]+>", " ", str(text))
+    cleaned = re.sub(r"<[^>]+>", " ", str(text).replace("\ufeff", "").replace("\u200b", ""))
     cleaned = re.sub(r"\s+", " ", cleaned)
     return cleaned.strip()
 

@@ -38,6 +38,8 @@ HEADINGS = {
 _PROMPT_FILES = [
     "plan_system", "plan_user", "screen_system", "screen_user", "gap_system", "gap_user",
     "extract_system", "extract_user", "synthesis_system", "synthesis_user", "review_system", "review_user",
+    "outline_system", "outline_user", "section_system", "section_user", "integrate_user", "intro_user", "closing_user",
+    "place_user",
 ]
 
 
@@ -114,7 +116,7 @@ class LLMRunner:
         except Exception:
             pass
 
-    def text(self, system: str, user: str, *, label: str, max_tokens: Optional[int] = None) -> str:
+    def text(self, system: str, user: str, *, label: str, max_tokens: Optional[int] = 48000) -> str:
         def _call(client: Any) -> str:
             content = client.chat(
                 [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -131,7 +133,7 @@ class LLMRunner:
             messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
             last = ""
             for attempt in range(attempts):
-                content = client.chat(messages, allow_tools=False)
+                content = client.chat(messages, allow_tools=False, max_tokens=48000)
                 self._record(client, label)
                 last = content or ""
                 try:
@@ -522,3 +524,228 @@ def review_stage(
     )
     text = runner.text(render(prompts["review_system"]), user, label="research_review")
     return text.strip()
+
+
+# ---------------------------------------------------------------------------
+# Long-form (hierarchical) review for large source sets
+
+
+def _score(src: Dict[str, Any]) -> int:
+    return int((src.get("screen") or {}).get("score") or 0)
+
+
+def _short_summary(src: Dict[str, Any], extracts: Dict[str, Dict[str, Any]], chars: int = 220) -> str:
+    ex = extracts.get(src["id"], {})
+    text = ex.get("summary") or sanitize_context_text(src.get("abstract") or "") or ""
+    text = " ".join(text.split())
+    return text[:chars] + ("…" if len(text) > chars else "")
+
+
+def catalogue(sources: List[Dict[str, Any]], extracts: Dict[str, Dict[str, Any]]) -> str:
+    lines = []
+    for s in sources:
+        qids = ",".join((s.get("screen") or {}).get("question_ids") or [])
+        lines.append(
+            f"[{s['cite_key']}] (rel {_score(s)}; {qids}) {format_authors_short(s.get('authors') or [], max_names=2)} "
+            f"({s.get('year') or 'n.d.'}). {s.get('title')} — {_short_summary(s, extracts)}"
+        )
+    return "\n".join(lines)
+
+
+def outline_stage(
+    runner: LLMRunner,
+    prompts: Dict[str, str],
+    plan: Dict[str, Any],
+    sources: List[Dict[str, Any]],
+    extracts: Dict[str, Dict[str, Any]],
+    *,
+    min_themes: int,
+    max_themes: int,
+) -> Dict[str, Any]:
+    """Group all sources into themes; every source gets exactly one home theme."""
+    user = render(
+        prompts["outline_user"],
+        title=plan.get("title", ""),
+        questions=format_questions(plan),
+        language_name=language_name(plan.get("review_language", "en")),
+        n_sources=str(len(sources)),
+        catalogue=catalogue(sources, extracts),
+        min_themes=str(min_themes),
+        max_themes=str(max_themes),
+    )
+    data = runner.json(render(prompts["outline_system"]), user, label="research_outline")
+    by_key = {s["cite_key"]: s for s in sources}
+    assigned: set[str] = set()
+    themes: List[Dict[str, Any]] = []
+    for idx, t in enumerate(data.get("themes") or [], start=1):
+        if not isinstance(t, dict) or not t.get("title"):
+            continue
+        keys = []
+        for k in t.get("cite_keys") or []:
+            k = str(k).lstrip("@")
+            if k in by_key and k not in assigned:
+                keys.append(k)
+                assigned.add(k)
+        themes.append({
+            "id": f"T{idx:02d}",
+            "title": str(t["title"]).strip(),
+            "summary": str(t.get("summary") or ""),
+            "question_ids": [str(q) for q in t.get("question_ids") or []],
+            "cite_keys": keys,
+        })
+    if not themes:
+        raise ValueError("Outline stage returned no themes.")
+    # Sources the model left out: ask it to place them (batched), then fall back to question overlap.
+    unplaced = [s for s in sources if s["cite_key"] not in assigned]
+    n_unplaced_first = len(unplaced)
+    theme_list = "\n".join(f"{t['id']}: {t['title']} — {t['summary'][:200]}" for t in themes)
+    theme_by_id = {t["id"]: t for t in themes}
+    for i in range(0, len(unplaced), 80):
+        batch = unplaced[i : i + 80]
+        try:
+            res = runner.json(
+                render(prompts["outline_system"]),
+                render(prompts["place_user"], themes=theme_list, catalogue=catalogue(batch, extracts)),
+                label="research_place",
+            )
+        except Exception:
+            continue
+        for a in res.get("assignments") or []:
+            if not isinstance(a, dict):
+                continue
+            k = str(a.get("cite_key") or "").lstrip("@")
+            t = theme_by_id.get(str(a.get("theme_id") or ""))
+            if t is not None and k in by_key and k not in assigned:
+                t["cite_keys"].append(k)
+                assigned.add(k)
+    unplaced = [s for s in sources if s["cite_key"] not in assigned]
+    for s in unplaced:
+        qids = set((s.get("screen") or {}).get("question_ids") or [])
+        best = max(themes, key=lambda t: (len(qids & set(t["question_ids"])), -len(t["cite_keys"])))
+        best["cite_keys"].append(s["cite_key"])
+    themes = [t for t in themes if t["cite_keys"]]
+    return {
+        "themes": themes,
+        "storyline": str(data.get("storyline") or ""),
+        "unplaced_by_model": n_unplaced_first,
+        "placed_by_overlap": len(unplaced),
+    }
+
+
+def outline_text(outline: Dict[str, Any]) -> str:
+    return "\n".join(f"{i}. {t['title']} — {t['summary'][:300]}" for i, t in enumerate(outline["themes"], start=1))
+
+
+def section_stage(
+    runner: LLMRunner,
+    prompts: Dict[str, str],
+    plan: Dict[str, Any],
+    outline: Dict[str, Any],
+    theme: Dict[str, Any],
+    by_key: Dict[str, Dict[str, Any]],
+    extracts: Dict[str, Dict[str, Any]],
+    *,
+    target_words: int,
+    integrate_rounds: int = 2,
+) -> Dict[str, Any]:
+    """Write one chapter; core = relevance 3, supplementary = relevance 2. Returns {text, uncited}."""
+    from .render import validate_citations
+
+    srcs = [by_key[k] for k in theme["cite_keys"] if k in by_key]
+    core = [s for s in srcs if _score(s) >= 3]
+    supp = [s for s in srcs if _score(s) < 3]
+    lang = language_name(plan.get("review_language", "en"))
+    qmap = {q["id"]: q["text"] for q in plan.get("research_questions", [])}
+    user = render(
+        prompts["section_user"],
+        language_name=lang,
+        title=plan.get("title", ""),
+        questions=format_questions(plan),
+        outline=outline_text(outline),
+        theme_title=theme["title"],
+        theme_summary=theme.get("summary") or "",
+        theme_questions=", ".join(f"{q} ({qmap.get(q, '')[:80]})" for q in theme.get("question_ids") or []) or "-",
+        core_notes=format_notes(core, extracts, max_chars=10**7) or "(none)",
+        supp_notes=format_notes(supp, extracts, max_chars=10**7) or "(none)",
+        target_words=str(target_words),
+    )
+    system = render(prompts["section_system"])
+    text = runner.text(system, user, label="research_section").strip()
+    own = {s["cite_key"] for s in srcs}
+    all_valid = set(by_key)
+    for _ in range(integrate_rounds):
+        _, _, used = validate_citations(text, all_valid)
+        missing = [by_key[k] for k in theme["cite_keys"] if k in own and k not in used]
+        if not missing:
+            break
+        revised = runner.text(
+            system,
+            render(
+                prompts["integrate_user"],
+                language_name=lang,
+                section=text,
+                notes=format_notes(missing, extracts, max_chars=10**7),
+            ),
+            label="research_integrate",
+        ).strip()
+        if len(revised) > 0.6 * len(text):  # guard against truncated rewrites
+            text = revised
+        else:
+            break
+    _, _, used = validate_citations(text, all_valid)
+    uncited = [k for k in theme["cite_keys"] if k not in used]
+    if not text.lstrip().startswith("## "):
+        text = f"## {theme['title']}\n\n{text}"
+    return {"text": text, "uncited": uncited}
+
+
+def intro_stage(
+    runner: LLMRunner,
+    prompts: Dict[str, str],
+    plan: Dict[str, Any],
+    outline: Dict[str, Any],
+    topic: str,
+    some_keys: List[str],
+    *,
+    target_words: int,
+) -> str:
+    lang = plan.get("review_language", "en")
+    h = HEADINGS.get(lang, HEADINGS["en"])
+    user = render(
+        prompts["intro_user"],
+        language_name=language_name(lang),
+        title=plan.get("title", ""),
+        topic=topic[:6000],
+        questions=format_questions(plan),
+        outline=outline_text(outline),
+        storyline=outline.get("storyline") or "",
+        h_intro=h["intro"],
+        target_words=str(target_words),
+        some_keys=", ".join(some_keys[:40]),
+    )
+    return runner.text(render(prompts["section_system"]), user, label="research_intro").strip()
+
+
+def closing_stage(
+    runner: LLMRunner,
+    prompts: Dict[str, str],
+    plan: Dict[str, Any],
+    chapters: str,
+    *,
+    target_words: int,
+) -> str:
+    lang = plan.get("review_language", "en")
+    h = HEADINGS.get(lang, HEADINGS["en"])
+    user = render(
+        prompts["closing_user"],
+        language_name=language_name(lang),
+        title=plan.get("title", ""),
+        questions=format_questions(plan),
+        chapters=chapters,
+        h_debates=h["debates"],
+        h_answers=h["answers"],
+        h_gaps=h["gaps"],
+        h_conclusion=h["conclusion"],
+        target_words=str(target_words),
+    )
+    return runner.text(render(prompts["section_system"]), user, label="research_closing").strip()

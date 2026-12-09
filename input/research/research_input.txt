@@ -1,5 +1,5 @@
 Title: Objektivita a vyváženost televizního zpravodajství a televizních diskusních a kritických pořadů
-Language: cs, en
+Language: cs
 Years: 1980-2026
 
 Téma: Jakým způsobem lze uchopit měření a posuzování objektivity a vyváženosti TV zpravodajství a 

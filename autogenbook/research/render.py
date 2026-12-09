@@ -37,7 +37,7 @@ LABELS = {
 
 
 def _bib_escape(text: Any) -> str:
-    s = str(text or "")
+    s = str(text or "").replace("\ufeff", "").replace("\u200b", "")
     s = s.replace("\\", " ")
     for ch in "&%$#_":
         s = s.replace(ch, "\\" + ch)

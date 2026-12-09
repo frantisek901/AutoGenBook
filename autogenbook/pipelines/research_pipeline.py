@@ -31,6 +31,10 @@ from autogenbook.prompts.registry import set_prompt_registry
 from autogenbook.research import render as R
 from autogenbook.research.llm_steps import (
     LLMRunner,
+    closing_stage,
+    intro_stage,
+    outline_stage,
+    section_stage,
     extract_stage,
     format_notes,
     gap_stage,
@@ -87,13 +91,15 @@ class ResearchConfig:
     workers: int = 4
     screen_batch: int = 10
     extract_batch: int = 5
-    target_words: int = 3000
+    target_words: Optional[int] = None  # None = auto (3000, or by source count in long-form mode)
     cited_pass: bool = True
     csl: Optional[str] = None
     formats: List[str] = field(default_factory=lambda: ["docx", "pdf", "rendered_md"])
     kb_dir: Optional[Path] = None
     rebuild_kb: bool = False
     max_web_share: float = 0.25
+    rescreen: bool = False
+    longform_threshold: int = 60
 
 
 def config_from_args(args: Any, out_dir: Path) -> ResearchConfig:
@@ -136,12 +142,14 @@ def config_from_args(args: Any, out_dir: Path) -> ResearchConfig:
         dry_run=bool(_get("research_dry_run", False)),
         resume=bool(_get("resume", False)),
         workers=max(1, int(_get("research_workers", 4))),
-        target_words=int(_get("research_words", 3000)),
+        target_words=int(_get("research_words")) if _get("research_words") else None,
         cited_pass=not bool(_get("research_no_cited_pass", False)),
         csl=resolve_csl(_get("research_csl")),
         formats=formats,
         kb_dir=Path(_get("kb_dir")).expanduser() if _get("kb_dir") else None,
         rebuild_kb=bool(_get("rebuild_kb", False)),
+        rescreen=bool(_get("research_rescreen", False)),
+        longform_threshold=int(_get("research_longform_threshold", 60)),
     )
 
 
@@ -262,12 +270,14 @@ def select_sources(pool: SourcePool, plan: Dict[str, Any], cfg: ResearchConfig) 
     relevant.sort(key=_rank, reverse=True)
     chosen: List[Dict[str, Any]] = []
     chosen_ids: set[str] = set()
-    web_cap = max(3, int(cfg.max_sources * cfg.max_web_share))
+    take_all = cfg.max_sources <= 0
+    cap = len(relevant) if take_all else cfg.max_sources
+    web_cap = len(relevant) if take_all else max(3, int(cfg.max_sources * cfg.max_web_share))
     web_count = 0
 
     def _take(s: Dict[str, Any]) -> bool:
         nonlocal web_count
-        if s["id"] in chosen_ids or len(chosen) >= cfg.max_sources:
+        if s["id"] in chosen_ids or len(chosen) >= cap:
             return False
         if s.get("kind") == "web" and not s.get("seed"):
             if web_count >= web_cap:
@@ -382,9 +392,12 @@ def _run(cfg: ResearchConfig, args: Any, log, counts: Dict[str, Any], runners: L
         "extracts": out / "extracts.jsonl",
         "synthesis": out / "synthesis.json",
         "body": out / "review_body.md",
+        "outline": out / "outline.json",
+        "sections": out / "sections",
     }
     if not cfg.resume:
         stale = [p for p in paths.values() if p.exists()]
+        # "sections" is a directory; Path.replace moves it as a whole.
         if stale:
             backup = out / f"_previous_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
             backup.mkdir(parents=True, exist_ok=True)
@@ -422,7 +435,9 @@ def _run(cfg: ResearchConfig, args: Any, log, counts: Dict[str, Any], runners: L
     factory = llm_factory or _make_llm
     prompts = load_research_prompts()
     set_prompt_registry("research", prompts)
-    main_runner = LLMRunner([factory(default_model())], out_dir=out, usage_logger=log_usage, log=log)
+    # Several clients so long-form chapters can be written in parallel.
+    main_runner = LLMRunner([factory(default_model()) for _ in range(min(cfg.workers, 4))], out_dir=out,
+                            usage_logger=log_usage, log=log)
     mini_runner = LLMRunner([factory(mini_model()) for _ in range(cfg.workers)], out_dir=out,
                             usage_logger=log_usage, log=log)
     runners.extend([main_runner, mini_runner])
@@ -485,11 +500,33 @@ def _run(cfg: ResearchConfig, args: Any, log, counts: Dict[str, Any], runners: L
 
     # ---- pool ----------------------------------------------------------------
     pool = SourcePool(_read_json(paths["sources"], []) if cfg.resume else [])
+    for src in pool:  # clean records saved by older versions
+        for fld in ("title", "venue"):
+            if isinstance(src.get(fld), str):
+                src[fld] = src[fld].replace("\ufeff", "").replace("\u200b", "").strip()
     for s in seeds:
         s["seed"] = True
         s["kind"] = s.get("kind") or "seed"
         rec, _ = pool.add(s)
         rec["seed"] = True
+    if cfg.rescreen and paths["screening"].exists():
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup = out / f"_previous_screening_{stamp}"
+        backup.mkdir(parents=True, exist_ok=True)
+        for key in ("screening", "extracts", "synthesis", "body", "outline", "sections"):
+            if paths[key].exists():
+                paths[key].replace(backup / paths[key].name)
+        n_reset = 0
+        for src in pool:
+            if (src.get("screen") or {}).get("reason") == "user exclusion list":
+                continue
+            if src.get("status") != "candidate":
+                src["status"] = "candidate"
+                src["screen"] = None
+                n_reset += 1
+        _write_json(paths["sources"], pool.sources)
+        log(f"[RESEARCH] --research-rescreen: {n_reset} sources will be screened again with {mini_model()}; "
+            f"previous screening/extracts/text moved to {backup}")
     screened: Dict[str, Dict[str, Any]] = {d["id"]: d for d in _read_jsonl(paths["screening"])}
     hits_total = int(plan.get("hits_total", 0))
 
@@ -632,38 +669,21 @@ def _run(cfg: ResearchConfig, args: Any, log, counts: Dict[str, Any], runners: L
         failed = extract_stage(mini_runner, prompts, plan, todo, batch_size=cfg.extract_batch, on_extract=_on_extract)
         if failed:
             log(f"[RESEARCH] {failed} extraction batches failed; synthesis falls back to abstracts for those sources.")
-    notes = format_notes(included, extracts)
+    notes = format_notes(included, extracts) if len(included) <= cfg.longform_threshold else ""
     valid_keys = {s["cite_key"] for s in included}
 
-    # ---- 6 synthesise ----------------------------------------------------------
     included_ids = sorted(s["id"] for s in included)
-    synthesis = _read_json(paths["synthesis"], None) if cfg.resume else None
-    regenerated = False
-    if synthesis is not None and synthesis.get("included_ids") != included_ids:
-        log("[RESEARCH] source selection changed since the last synthesis; re-synthesising.")
-        synthesis = None
-    if synthesis is None:
-        regenerated = True
-        log("[RESEARCH] stage 6/8: synthesising themes, debates and gaps ...")
-        synthesis = synthesis_stage(main_runner, prompts, plan, notes, valid_keys)
-        synthesis["included_ids"] = included_ids
-        _write_json(paths["synthesis"], synthesis)
-    if synthesis.get("dropped_cite_keys"):
-        log(f"[RESEARCH] synthesis: dropped unknown cite keys {synthesis['dropped_cite_keys']}")
-
-    # ---- 7 write ---------------------------------------------------------------
-    body = None
-    if cfg.resume and not regenerated and paths["body"].exists():
-        body = paths["body"].read_text(encoding="utf-8")
-    if not body:
-        log("[RESEARCH] stage 7/8: writing the review ...")
-        body = review_stage(main_runner, prompts, plan, synthesis, notes, target_words=cfg.target_words)
-        if len(body) < 200:
-            raise RuntimeError("Review writer returned an (almost) empty text.")
-        paths["body"].write_text(body, encoding="utf-8")
+    longform = len(included) > cfg.longform_threshold
+    if longform:
+        body = _write_longform(cfg, paths, plan, parsed["topic"], included, extracts, main_runner, prompts,
+                               included_ids, counts, log)
+    else:
+        body = _write_single(cfg, paths, plan, included, extracts, notes, valid_keys, main_runner, prompts,
+                             included_ids, log)
 
     # ---- 8 render --------------------------------------------------------------
     log("[RESEARCH] stage 8/8: rendering outputs ...")
+    body = body.replace("\ufeff", "").replace("\u200b", "")  # stray BOM / zero-width chars from LLM output
     body = re.sub(r"^\s*#\s+[^\n]*\n", "", body, count=1) if body.lstrip().startswith("# ") else body
     clean_body, dropped, used = R.validate_citations(body, valid_keys)
     counts["cited"] = len(used)
@@ -685,6 +705,140 @@ def _run(cfg: ResearchConfig, args: Any, log, counts: Dict[str, Any], runners: L
             log(f"[RESEARCH]   {p}")
     log(f"[RESEARCH] {counts['included']} sources included, {counts['cited']} cited in the text.")
     return 0
+
+
+def _write_single(cfg, paths, plan, included, extracts, notes, valid_keys, main_runner, prompts, included_ids,
+                  log) -> str:
+    """Stages 6-7 for small source sets: one synthesis call + one writing call."""
+    synthesis = _read_json(paths["synthesis"], None) if cfg.resume else None
+    regenerated = False
+    if synthesis is not None and synthesis.get("included_ids") != included_ids:
+        log("[RESEARCH] source selection changed since the last synthesis; re-synthesising.")
+        synthesis = None
+    if synthesis is None:
+        regenerated = True
+        log("[RESEARCH] stage 6/8: synthesising themes, debates and gaps ...")
+        synthesis = synthesis_stage(main_runner, prompts, plan, notes, valid_keys)
+        synthesis["included_ids"] = included_ids
+        _write_json(paths["synthesis"], synthesis)
+    if synthesis.get("dropped_cite_keys"):
+        log(f"[RESEARCH] synthesis: dropped unknown cite keys {synthesis['dropped_cite_keys']}")
+
+    body = None
+    if cfg.resume and not regenerated and paths["body"].exists():
+        body = paths["body"].read_text(encoding="utf-8")
+    if not body:
+        log("[RESEARCH] stage 7/8: writing the review ...")
+        body = review_stage(main_runner, prompts, plan, synthesis, notes, target_words=cfg.target_words or 3000)
+        if len(body) < 200:
+            raise RuntimeError("Review writer returned an (almost) empty text.")
+        paths["body"].write_text(body, encoding="utf-8")
+    return body
+
+
+def _write_longform(cfg, paths, plan, topic, included, extracts, main_runner, prompts, included_ids, counts,
+                    log) -> str:
+    """Stages 6-7 for large source sets: outline -> one chapter per theme (parallel) -> intro + closing.
+
+    Chapters build on relevance-3 sources and use relevance-2 sources to corroborate and to check
+    for missing aspects. Every included source has one home chapter; uncited ones get an
+    integration pass. Artefacts: outline.json, sections/*.md (resumable per chapter).
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    n = len(included)
+    by_key = {s["cite_key"]: s for s in included}
+
+    # ---- 6 outline ----
+    outline = _read_json(paths["outline"], None) if cfg.resume else None
+    if outline is not None and outline.get("included_ids") != included_ids:
+        log("[RESEARCH] source selection changed since the last outline; re-planning chapters.")
+        outline = None
+        if paths["sections"].exists():
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            paths["sections"].replace(paths["sections"].with_name(f"sections_previous_{stamp}"))
+    if outline is None:
+        min_t = max(4, min(14, n // 60))
+        max_t = max(min_t + 2, min(18, n // 30))
+        log(f"[RESEARCH] stage 6/8: long-form mode ({n} sources) - planning {min_t}-{max_t} chapters ...")
+        outline = outline_stage(main_runner, prompts, plan, included, extracts, min_themes=min_t, max_themes=max_t)
+        outline["included_ids"] = included_ids
+        _write_json(paths["outline"], outline)
+        if outline.get("unplaced_by_model"):
+            log(f"[RESEARCH] outline: {outline['unplaced_by_model']} sources placed in a second pass, "
+                f"{outline.get('placed_by_overlap', 0)} of them by research-question overlap")
+    themes = outline["themes"]
+    for t in themes:
+        core = sum(1 for k in t["cite_keys"] if (by_key[k].get("screen") or {}).get("score", 0) >= 3)
+        log(f"[RESEARCH]   {t['id']} {t['title'][:70]} - {len(t['cite_keys'])} sources ({core} core)")
+
+    # ---- 7 chapters ----
+    total_words = cfg.target_words or max(6000, 45 * n)
+    paths["sections"].mkdir(parents=True, exist_ok=True)
+
+    def _words_for(t) -> int:
+        return max(900, min(4500, int(total_words * 0.85 * len(t["cite_keys"]) / max(n, 1))))
+
+    results: Dict[str, Dict[str, Any]] = {}
+    todo = []
+    for t in themes:
+        sec_path = paths["sections"] / f"{t['id']}.md"
+        meta_path = paths["sections"] / f"{t['id']}.json"
+        if cfg.resume and sec_path.exists() and meta_path.exists():
+            results[t["id"]] = {"text": sec_path.read_text(encoding="utf-8"), **_read_json(meta_path, {})}
+        else:
+            todo.append(t)
+    if todo:
+        log(f"[RESEARCH] stage 7/8: writing {len(todo)} chapters ({main_runner.workers} parallel, "
+            f"~{total_words} words in total) ...")
+
+        def _one(t):
+            res = section_stage(main_runner, prompts, plan, outline, t, by_key, extracts, target_words=_words_for(t))
+            (paths["sections"] / f"{t['id']}.md").write_text(res["text"], encoding="utf-8")
+            _write_json(paths["sections"] / f"{t['id']}.json", {"uncited": res["uncited"]})
+            return t, res
+
+        failed = 0
+        with ThreadPoolExecutor(max_workers=main_runner.workers) as pool_ex:
+            futs = [pool_ex.submit(_one, t) for t in todo]
+            for fut in as_completed(futs):
+                try:
+                    t, res = fut.result()
+                except Exception as exc:
+                    failed += 1
+                    log(f"[RESEARCH] chapter failed: {exc}")
+                    continue
+                results[t["id"]] = res
+                log(f"[RESEARCH]   chapter {t['id']} done ({len(res['text'].split())} words, "
+                    f"{len(res['uncited'])} sources not cited)")
+        if failed:
+            raise RuntimeError(f"{failed} chapters failed; re-run with --resume to retry only those.")
+    chapters = "\n\n".join(results[t["id"]]["text"].strip() for t in themes)
+    uncited = [k for t in themes for k in results[t["id"]].get("uncited", [])]
+    counts["uncited_after_integration"] = len(uncited)
+
+    intro_path = paths["sections"] / "_intro.md"
+    closing_path = paths["sections"] / "_closing.md"
+    if cfg.resume and intro_path.exists():
+        intro = intro_path.read_text(encoding="utf-8")
+    else:
+        log("[RESEARCH]   writing introduction ...")
+        core_keys = [s["cite_key"] for s in included if (s.get("screen") or {}).get("score", 0) >= 3]
+        intro = intro_stage(main_runner, prompts, plan, outline, topic, core_keys, target_words=900)
+        intro_path.write_text(intro, encoding="utf-8")
+    if cfg.resume and closing_path.exists():
+        closing = closing_path.read_text(encoding="utf-8")
+    else:
+        log("[RESEARCH]   writing debates, answers to research questions, gaps and conclusion ...")
+        closing = closing_stage(main_runner, prompts, plan, chapters,
+                                target_words=max(2500, min(8000, total_words // 6)))
+        closing_path.write_text(closing, encoding="utf-8")
+    body = "\n\n".join([intro.strip(), chapters, closing.strip()])
+    paths["body"].write_text(body, encoding="utf-8")
+    if uncited:
+        log(f"[RESEARCH] {len(uncited)} sources are not cited in any chapter; they stay in the reference list "
+            "and in bibliography.md.")
+    return body
 
 
 def _resolve_seeds(entries: List[Dict[str, Any]], backends: list, log) -> List[Dict[str, Any]]:

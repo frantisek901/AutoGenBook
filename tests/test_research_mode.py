@@ -311,6 +311,37 @@ class FakeLLM:
                 "answers": [{"question_id": "Q1", "answer": "A", "cite_keys": keys[:1]}],
                 "methodological_notes": "M", "future_research": ["F"],
             })
+        if "not yet assigned to a chapter" in user:
+            self.calls.append("place")
+            keys = re.findall(r"^\[([^\]]+)\] \(rel", user, re.M)
+            return json.dumps({"assignments": [{"cite_key": k, "theme_id": "T02"} for k in keys]})
+        if "designing the structure of a large" in system:
+            self.calls.append("outline")
+            keys = re.findall(r"^\[([^\]]+)\] \(rel", user, re.M)
+            half = len(keys) // 2
+            # Leave the last key unassigned to exercise automatic placement; add one invented key.
+            return json.dumps({"themes": [
+                {"title": "Chapter A", "summary": "SA", "question_ids": ["Q1"], "cite_keys": keys[:half] + ["ghost1999x"]},
+                {"title": "Chapter B", "summary": "SB", "question_ids": ["Q2"], "cite_keys": keys[half:-1]},
+            ], "storyline": "A then B"})
+        if "one chapter of a thorough scholarly" in system:
+            if "SOURCES NOT YET CITED" in user:
+                self.calls.append("integrate")
+                section = user.split("<<<")[1].split(">>>")[0]
+                keys = re.findall(r"^\[([^\]]+)\]", user.split("SOURCES NOT YET CITED")[1], re.M)
+                return section + "\n\nIntegrated " + " ".join(f"[@{k}]" for k in keys) + ".\n"
+            if "Write the introduction" in user:
+                self.calls.append("intro")
+                return "## Úvod a vymezení\n\nIntro text."
+            if "Write the closing part" in user:
+                self.calls.append("closing")
+                return "## Závěr\n\nClosing text."
+            self.calls.append("section")
+            title = re.search(r"THIS CHAPTER: (.+)", user).group(1)
+            core = user.split("CORE SOURCES")[1].split("SUPPLEMENTARY SOURCES")[0]
+            keys = re.findall(r"^\[([^\]]+)\]", core, re.M)
+            # cite only core sources -> supplementary ones must be added by the integration pass
+            return f"## {title}\n\n" + ("Text. " * 30) + " ".join(f"[@{k}]" for k in keys) + "\n"
         if "literature review (rešerše)" in system:
             self.calls.append("review")
             keys = re.findall(r"^\[([^\]]+)\]", user, re.M)
@@ -320,6 +351,12 @@ class FakeLLM:
         raise AssertionError("unexpected prompt: " + system[:80])
 
 
+def dict_args(ns, **kw):
+    d = dict(vars(ns))
+    d.update(kw)
+    return SimpleNamespace(**d)
+
+
 def _args(out_dir: Path, **kw):
     base = dict(
         mode="research", research_input=None, research_topic="Effect of X on Y and measurement of Z in populations.",
@@ -327,7 +364,7 @@ def _args(out_dir: Path, **kw):
         research_per_query=6, research_web_per_query=4, research_rounds=2, research_min_per_question=3,
         research_min_score=2, research_queries_per_lang=2, research_year_from=None, research_year_to=None,
         research_seed=None, research_exclude=None, research_sources_only=False, research_dry_run=False,
-        research_workers=2, research_words=500, research_no_cited_pass=False, research_csl=None,
+        research_workers=2, research_words=500, research_rescreen=False, research_longform_threshold=60, research_no_cited_pass=False, research_csl=None,
         no_pdf=True, no_docx=True, kb_dir=None, rebuild_kb=False, resume=False, out_dir=str(out_dir),
     )
     base.update(kw)
@@ -415,6 +452,52 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.calls.count("review"), 2)
         bib = (self.out / "refs.bib").read_text()
         self.assertEqual(bib.count("@article{") + bib.count("@misc{"), 6)
+
+    def test_longform_all_sources(self):
+        papers = FakeBackend("openalex")
+        web = FakeBackend("tavily", n_per_query=3, kind="web")
+        args = _args(self.out, research_rounds=1, research_max_sources=0, research_longform_threshold=5)
+        rc = self._run(args, [papers, web])
+        self.assertEqual(rc, 0)
+        sources = json.loads((self.out / "sources.json").read_text())
+        relevant = [s for s in sources if (s.get("screen") or {}).get("score", 0) >= 2]
+        included = [s for s in sources if s["status"] == "included"]
+        self.assertEqual(len(included), len(relevant))  # 0 = all relevant, web cap off
+        self.assertTrue(any(s["kind"] == "web" for s in included))
+        self.assertGreater(len(included), 5)
+        self.assertEqual(self.calls.count("outline"), 1)
+        self.assertEqual(self.calls.count("place"), 1)  # the left-out key is placed by the model
+        self.assertEqual(self.calls.count("section"), 2)
+        self.assertGreaterEqual(self.calls.count("integrate"), 1)
+        self.assertNotIn("synthesis", self.calls)
+        outline = json.loads((self.out / "outline.json").read_text())
+        placed = [k for t in outline["themes"] for k in t["cite_keys"]]
+        self.assertEqual(sorted(placed), sorted(s["cite_key"] for s in included))  # every source has a home
+        self.assertNotIn("ghost1999x", placed)
+        review = (self.out / "review.md").read_text()
+        body = review.split("## Metodika")[0]
+        cited = set(re.findall(r"@([A-Za-z0-9_]+)", body.split("---", 2)[2]))
+        self.assertEqual(cited, {s["cite_key"] for s in included})  # all cited after integration
+        self.assertLess(body.index("## Chapter A"), body.index("## Chapter B"))
+        self.assertLess(body.index("## Úvod"), body.index("## Chapter A"))
+        self.assertLess(body.index("## Chapter B"), body.index("## Závěr"))
+        # resume: chapters reused, no LLM calls
+        n = len(self.calls)
+        rc = self._run(dict_args(args, resume=True), [papers, web])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.calls[n:], [])
+
+    def test_rescreen_keeps_search(self):
+        papers = FakeBackend("openalex")
+        rc = self._run(_args(self.out, research_rounds=1), [papers])
+        self.assertEqual(rc, 0)
+        n_queries = len(papers.queries)
+        n_screen = self.calls.count("screen")
+        rc = self._run(_args(self.out, research_rounds=1, resume=True, research_rescreen=True), [papers])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(papers.queries), n_queries)  # no new searches
+        self.assertEqual(self.calls.count("screen"), 2 * n_screen)  # everything screened again
+        self.assertTrue(list(self.out.glob("_previous_screening_*/screening.jsonl")))
 
     def test_dry_run_makes_no_screening_calls(self):
         rc = self._run(_args(self.out, research_dry_run=True), [FakeBackend("openalex")])

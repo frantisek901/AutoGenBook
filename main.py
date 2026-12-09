@@ -133,7 +133,8 @@ def parse_args(argv=None):
     r.add_argument("--research-backends", default=None,
                    help="Zdroje: openalex,crossref,tavily,semanticscholar,arxiv,mcp "
                         "(default: openalex,crossref,tavily [+semanticscholar s klíčem]).")
-    r.add_argument("--research-max-sources", type=int, default=40, help="Max. zahrnutých zdrojů (default: 40).")
+    r.add_argument("--research-max-sources", type=int, default=40,
+                   help="Max. zahrnutých zdrojů; 0 = všechny relevantní (default: 40).")
     r.add_argument("--research-per-query", type=int, default=25, help="Výsledků na dotaz a databázi (default: 25).")
     r.add_argument("--research-web-per-query", type=int, default=8, help="Výsledků z webu (Tavily) na dotaz (default: 8).")
     r.add_argument("--research-rounds", type=int, default=2, help="Max. kol hledání (default: 2).")
@@ -153,7 +154,13 @@ def parse_args(argv=None):
     r.add_argument("--research-dry-run", action="store_true",
                    help="Jen plán dotazů + vyhledání (bez screeningu), vypíše počty.")
     r.add_argument("--research-workers", type=int, default=4, help="Paralelních LLM volání (default: 4).")
-    r.add_argument("--research-words", type=int, default=3000, help="Cílová délka textu rešerše ve slovech (default: 3000).")
+    r.add_argument("--research-words", type=int, default=None,
+                   help="Cílová délka textu ve slovech (default: 3000; u velkých rešerší ~45 slov na zdroj).")
+    r.add_argument("--research-rescreen", action="store_true",
+                   help="S --resume: znovu posoudit všechny nalezené zdroje aktuálním --model-mini "
+                        "(vyhledávání se neopakuje; staré screening/výpisky/text se zazálohují).")
+    r.add_argument("--research-longform-threshold", type=int, default=60,
+                   help="Nad tento počet zdrojů se rešerše píše po kapitolách (default: 60).")
     r.add_argument("--research-no-cited-pass", action="store_true",
                    help="Vypnout druhý průchod OpenAlex řazený podle citovanosti.")
     r.add_argument("--research-csl", default=None, help="CSL styl citací pro pandoc: 'iso690' = přibalená ČSN ISO 690 (autor-rok, česky), nebo cesta k .csl.")
